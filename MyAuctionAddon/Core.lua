@@ -30,7 +30,7 @@ function ns:On(event, fn)
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
-    for _, fn in ipairs(handlers[event]) do
+    for _, fn in ipairs(handlers[event] or {}) do
         fn(...)
     end
 end)
@@ -154,18 +154,26 @@ function ns.AveragePrice(entry, field)
 end
 
 -------------------------------------------------------------------------------
--- Outcome counter: how did each buy attempt end? Cleared every time the AH opens,
--- so the numbers always describe the current visit.
+-- Outcome counter: how did each buy attempt end? Saved (MyAuctionAddonDB.stats) until
+-- you press its Reset button.
 -------------------------------------------------------------------------------
 ns.STAT_KEYS = { "bought", "failed", "priceRose", "gone", "noAnswer" }
-ns.Stats = {}
+ns.Stats = {} -- replaced by the saved table at ADDON_LOADED
+
+-- Adds any missing counts (e.g. a counter added in a newer version) as 0.
+local function FillStats(stats)
+    for _, key in ipairs(ns.STAT_KEYS) do stats[key] = stats[key] or 0 end
+    stats.since = stats.since or time()
+    return stats
+end
 
 function ns:ResetStats()
     for _, key in ipairs(ns.STAT_KEYS) do ns.Stats[key] = 0 end
     ns.Stats.lastError, ns.Stats.lastErrorTime = nil, nil
+    ns.Stats.since = time()
     if ns.UI and ns.UI.ShowStats then ns.UI:ShowStats() end
 end
-ns:ResetStats()
+FillStats(ns.Stats)
 
 function ns:Count(key)
     ns.Stats[key] = ns.Stats[key] + 1
@@ -178,13 +186,20 @@ function ns:NoteError(text)
     if ns.UI and ns.UI.ShowStats then ns.UI:ShowStats() end
 end
 
-ns:On("AUCTION_HOUSE_SHOW", function() ns:ResetStats() end)
+-------------------------------------------------------------------------------
+-- "Buy less when many are found" (one setting for all items, see Logic.lua ReducedLimits):
+-- if more than `threshold` units are at or under your max price, buy only `percent` % of them.
+-------------------------------------------------------------------------------
+local DEFAULT_REDUCE = { enabled = false, threshold = 10, percent = 50 }
 
 ns:On("ADDON_LOADED", function(loadedName)
     if loadedName ~= addonName then return end
     MyAuctionAddonDB = MyAuctionAddonDB or {}
     MyAuctionAddonDB.items = MyAuctionAddonDB.items or {}
     MyAuctionAddonDB.log = MyAuctionAddonDB.log or {}
+    MyAuctionAddonDB.stats = FillStats(MyAuctionAddonDB.stats or {})
+    ns.Stats = MyAuctionAddonDB.stats
+    MyAuctionAddonDB.reduce = MyAuctionAddonDB.reduce or CopyTable(DEFAULT_REDUCE)
     MyAuctionAddonCharDB = MyAuctionAddonCharDB or {}
 end)
 
@@ -224,8 +239,8 @@ SlashCmdList.MYAUCTIONADDON = function(msg)
         end
     elseif msg == "stats" then
         local s = ns.Stats
-        ns.Print(("Since the AH opened: bought %d, failed %d, price up %d, gone %d, no answer %d"):format(
-            s.bought, s.failed, s.priceRose, s.gone, s.noAnswer))
+        ns.Print(("Since %s: bought %d, failed %d, price up %d, gone %d, no answer %d"):format(
+            date("%d/%m %H:%M", s.since), s.bought, s.failed, s.priceRose, s.gone, s.noAnswer))
         if s.lastError then
             ns.Print(("Last error (%s): %s"):format(date("%H:%M:%S", s.lastErrorTime), s.lastError))
         end

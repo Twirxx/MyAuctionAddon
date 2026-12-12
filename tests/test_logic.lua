@@ -117,6 +117,29 @@ for _ = 1, 5000 do
 end
 check("random commodity markets never break limits", broken, 0)
 
+-- "Buy less when many are found" (ReducedLimits) -----------------------------------
+do
+    local on = { enabled = true, threshold = 10, percent = 50 }
+    local l = limits(1 * g + 60 * s, 40)
+    check("buy less: 30 found -> 15", ns.ReducedLimits(l, 30, on).maxQuantity, 15)
+    check("buy less: 12 found -> never below 10", ns.ReducedLimits(l, 12, on).maxQuantity, 10)
+    check("buy less: 10 found -> unchanged", ns.ReducedLimits(l, 10, on), l)
+    check("buy less: 8 found -> unchanged", ns.ReducedLimits(l, 8, on), l)
+    check("buy less: 100 found -> capped by max amount 40", ns.ReducedLimits(l, 100, on).maxQuantity, 40)
+    check("buy less: off -> unchanged", ns.ReducedLimits(l, 30, { enabled = false, threshold = 10, percent = 50 }), l)
+    check("buy less: original limits untouched", l.maxQuantity, 40)
+
+    local rows = { { unitPrice = 1 * g + 20 * s, quantity = 5 }, { unitPrice = 1 * g + 60 * s, quantity = 25 },
+                   { unitPrice = 2 * g, quantity = 100 } }
+    local eligible = ns.CountEligible(rows, l)
+    check("eligible: units at or under max", eligible, 30)
+    check("buy less: plan buys 15 of 30", ns.BuildCommodityPlan(rows, ns.ReducedLimits(l, eligible, on)).quantity, 15)
+    local itemRows = { { auctionID = 1, buyout = 3 * g, quantity = 2, unitPrice = 1 * g + 50 * s },
+                       { auctionID = 2, buyout = nil, quantity = 5, unitPrice = nil },
+                       { auctionID = 3, buyout = 9 * g, quantity = 3, unitPrice = 3 * g } }
+    check("eligible items: buyout at or under max only", ns.CountEligible(itemRows, l), 2)
+end
+
 -- Highest accepted server price (CommodityAllowedTotal) --------------------------
 do
     -- 1g 60s max, 10 wanted. Listed: 5 @ 1g 20s, 20 @ 1g 60s, 100 @ 2g.

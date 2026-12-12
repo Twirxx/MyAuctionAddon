@@ -71,11 +71,15 @@ function Flow:RecomputePlan()
 
     local limits = SelectedLimits()
     self.plan = nil
+    local eligible, buyLimits = 0, limits
     if self.rows and limits then
+        -- "Buy less when many are found": maybe a smaller max amount for this buy.
+        eligible = ns.CountEligible(self.rows, limits)
+        buyLimits = ns.ReducedLimits(limits, eligible, MyAuctionAddonDB.reduce)
         if self.kind == "commodity" then
-            self.plan = ns.BuildCommodityPlan(self.rows, limits)
+            self.plan = ns.BuildCommodityPlan(self.rows, buyLimits)
         elseif self.kind == "item" then
-            self.plan = ns.BuildItemPlan(self.rows, limits)
+            self.plan = ns.BuildItemPlan(self.rows, buyLimits)
             if self.plan then self.plan.index = 1 end
         end
     end
@@ -84,13 +88,19 @@ function Flow:RecomputePlan()
         local plan = self.plan
         plan.searchCost = plan.totalCost -- remembered for the log; totalCost may change after the quote
         if plan.kind == "commodity" then
-            -- The highest server price we still accept (see Logic.lua).
+            -- The highest server price we still accept (see Logic.lua). Uses your REAL limits,
+            -- so the cushion left by "buy less" also lets a slightly higher price through.
             plan.allowedTotal = ns.CommodityAllowedTotal(self.rows, limits, plan.quantity)
         end
         local how = plan.kind == "commodity" and "stackable"
             or ("%d auction(s), bought whole"):format(#plan.auctions)
-        SetState("ready", ("%d item(s) at or under your price, highest %s each (%s)."):format(
-            plan.quantity, ns.FormatMoney(plan.highestUnitPrice), how))
+        local amount = tostring(plan.quantity)
+        if buyLimits ~= limits then
+            local r = MyAuctionAddonDB.reduce
+            amount = ("%d of %d (buying less: %d / %d%%)"):format(plan.quantity, eligible, r.threshold, r.percent)
+        end
+        SetState("ready", ("%s item(s) at or under your price, highest %s each (%s)."):format(
+            amount, ns.FormatMoney(plan.highestUnitPrice), how))
     elseif self.rows then
         local status
         if not limits or limits.maxUnitPrice <= 0 then

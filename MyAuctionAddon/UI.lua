@@ -17,7 +17,7 @@ local _, ns = ...
 local UI = {}
 ns.UI = UI
 
-local NUM_BROWSE_ROWS = 12
+local NUM_BROWSE_ROWS = 10 -- (12 before; 2 rows made room for the "buy less" setting)
 local NUM_RESULT_ROWS = 14
 local ROW_HEIGHT = 18
 
@@ -548,14 +548,21 @@ function UI:CreatePanel()
     -- Outcome counter: one short line bottom-left; hover it for the explanation.
     local stats = CreateFrame("Frame", nil, p)
     stats:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 16, BIG_BUTTON_BOTTOM)
-    stats:SetSize(300, 16)
+    stats:SetSize(300, 18)
     stats:EnableMouse(true)
     stats.text = Label(stats, "", "GameFontHighlightSmall")
     stats.text:SetPoint("LEFT")
     stats:SetScript("OnEnter", function(f) UI:ShowStatsTooltip(f) end)
     stats:SetScript("OnLeave", function() GameTooltip:Hide() end)
     p.stats = stats
+    local reset = Button(p, "Reset", 50, 18)
+    reset:SetNormalFontObject("GameFontNormalSmall")
+    reset:SetHighlightFontObject("GameFontHighlightSmall")
+    reset:SetPoint("LEFT", stats, "RIGHT", 6, 0)
+    reset:SetScript("OnClick", function() ns:ResetStats() end)
     self:ShowStats()
+
+    self:CreateReduceSetting(stats)
 
     self:ShowSelectedItem()
     self:LoadLimits()
@@ -642,7 +649,8 @@ end
 
 function UI:ShowStatsTooltip(owner)
     GameTooltip:SetOwner(owner, "ANCHOR_TOPLEFT")
-    GameTooltip:SetText("Buy attempts since the Auction House opened")
+    GameTooltip:SetText(("Buy attempts since %s"):format(date("%d/%m %H:%M", ns.Stats.since)))
+    GameTooltip:AddLine("Saved until you click Reset.", 0.6, 0.6, 0.6)
     for _, info in ipairs(STAT_INFO) do
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine(("|cff%s%s: %d|r"):format(info[3], info[2], ns.Stats[info[1]] or 0))
@@ -657,6 +665,100 @@ function UI:ShowStatsTooltip(owner)
         GameTooltip:AddLine("No error messages from the server yet.", 0.6, 0.6, 0.6)
     end
     GameTooltip:Show()
+end
+
+-------------------------------------------------------------------------------
+-- "Buy less when many are found" (setting stored in MyAuctionAddonDB.reduce, logic in
+-- Logic.lua ReducedLimits). Sits in the left column, just above the counter line.
+-------------------------------------------------------------------------------
+local function ShowReduceTooltip(owner)
+    local r = MyAuctionAddonDB.reduce
+    GameTooltip:SetOwner(owner, "ANCHOR_TOPLEFT")
+    GameTooltip:SetText("Buy less when many are found")
+    GameTooltip:AddLine("Why buys fail:", 1, 0.82, 0)
+    GameTooltip:AddLine("Between the price check and your CONFIRM click, other players buy some of the "
+        .. "cheap units. Your amount would then cost more than the price you confirmed, so the "
+        .. "server refuses the purchase (\"Failed\" in the counter).", 0.9, 0.9, 0.9, true)
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("What this setting does:", 1, 0.82, 0)
+    GameTooltip:AddLine(("If more than %d units are found at or under your max price, only %d%% of "
+        .. "them are bought (never fewer than %d, never more than your max amount). The units you "
+        .. "leave behind are a cushion: others can buy those first, and your purchase still fits "
+        .. "within your max price."):format(r.threshold, r.percent, r.threshold), 0.9, 0.9, 0.9, true)
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Example with 10 / 50%:", 1, 0.82, 0)
+    GameTooltip:AddLine("30 found: buy 15.   12 found: buy 10.   8 found: buy all 8.", 0.9, 0.9, 0.9, true)
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Stackable goods are always sold cheapest first by the server; the addon "
+        .. "can only choose how many.", 0.6, 0.6, 0.6, true)
+    GameTooltip:Show()
+end
+
+local function WithReduceTooltip(frame)
+    frame:SetScript("OnEnter", ShowReduceTooltip)
+    frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+function UI:LoadReduce()
+    local p, r = self.panel, MyAuctionAddonDB.reduce
+    p.reduceCheck:SetChecked(r.enabled)
+    p.thresholdBox:SetText(tostring(r.threshold))
+    p.percentBox:SetText(tostring(r.percent))
+end
+
+-- Saves valid values; invalid input is replaced by the old value.
+function UI:SaveReduce()
+    local p, r = self.panel, MyAuctionAddonDB.reduce
+    r.enabled = p.reduceCheck:GetChecked() and true or false
+    local threshold = tonumber(p.thresholdBox:GetText())
+    if threshold and threshold >= 0 then r.threshold = math.floor(threshold) end
+    local percent = tonumber(p.percentBox:GetText())
+    if percent and percent >= 1 and percent <= 100 then r.percent = math.floor(percent) end
+    self:LoadReduce()
+    ns.Flow:RecomputePlan()
+end
+
+function UI:CreateReduceSetting(below)
+    local p = self.panel
+
+    -- Row 2: "If more than [10] found, buy [50] %"
+    local ifText = Label(p, "If more than", "GameFontHighlightSmall")
+    ifText:SetPoint("BOTTOMLEFT", below, "TOPLEFT", 4, 12)
+    local thresholdBox = EditBox(p, 36)
+    thresholdBox:SetPoint("LEFT", ifText, "RIGHT", 8, 0)
+    thresholdBox:SetNumeric(true)
+    local buyText = Label(p, "found, buy", "GameFontHighlightSmall")
+    buyText:SetPoint("LEFT", thresholdBox, "RIGHT", 4, 0)
+    local percentBox = EditBox(p, 30)
+    percentBox:SetPoint("LEFT", buyText, "RIGHT", 8, 0)
+    percentBox:SetNumeric(true)
+    percentBox:SetMaxLetters(3)
+    local pctText = Label(p, "%", "GameFontHighlightSmall")
+    pctText:SetPoint("LEFT", percentBox, "RIGHT", 2, 0)
+
+    -- Row 1: checkbox
+    local check = CreateFrame("CheckButton", nil, p, "UICheckButtonTemplate")
+    check:SetSize(24, 24)
+    check:SetPoint("BOTTOMLEFT", ifText, "TOPLEFT", -6, 4)
+    local checkText = Label(p, "Buy less when many are found")
+    checkText:SetPoint("LEFT", check, "RIGHT", 2, 0)
+    check:SetScript("OnClick", function() UI:SaveReduce() end)
+
+    -- The explanation appears when hovering any part of the setting.
+    WithReduceTooltip(check)
+    for _, box in ipairs({ thresholdBox, percentBox }) do
+        WithReduceTooltip(box)
+        box:SetScript("OnEnterPressed", function(b) b:ClearFocus() end)
+        box:SetScript("OnEditFocusLost", function() UI:SaveReduce() end)
+    end
+    -- A label can't be hovered by itself, so an invisible frame over the label catches the mouse.
+    local labelHover = CreateFrame("Frame", nil, p)
+    labelHover:SetAllPoints(checkText)
+    labelHover:EnableMouse(true)
+    WithReduceTooltip(labelHover)
+
+    p.reduceCheck, p.thresholdBox, p.percentBox = check, thresholdBox, percentBox
+    self:LoadReduce()
 end
 
 -- TEMPORARY test output: prints where things are, so we can see why the panel doesn't show.

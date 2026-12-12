@@ -48,6 +48,43 @@ function ns.BuildCommodityPlan(rows, limits)
 end
 
 --[[
+  "Buy less when many are found".
+
+  CountEligible: how many units are listed at or under your max price.
+  For whole-item auctions only those with a buyout count.
+]]
+function ns.CountEligible(rows, limits)
+    local count = 0
+    for _, row in ipairs(rows) do
+        local buyable = row.unitPrice and (row.auctionID == nil or (row.buyout and row.buyout > 0))
+        if buyable and row.unitPrice <= limits.maxUnitPrice then
+            count = count + row.quantity
+        end
+    end
+    return count
+end
+
+--[[
+  ReducedLimits: if the setting is on and MORE than `threshold` units are eligible, returns a
+  copy of the limits with a smaller max amount: `percent` % of the eligible units, but never
+  fewer than `threshold` and never more than your own max amount.
+    10 / 50%:  30 found -> 15,  12 found -> 10,  8 found -> 8 (no change)
+  The units left behind are a cushion: others can buy them before our price goes over the max.
+  Returns the limits unchanged (same table) when nothing is reduced.
+]]
+function ns.ReducedLimits(limits, eligible, reduce)
+    if not reduce or not reduce.enabled or eligible <= reduce.threshold then
+        return limits
+    end
+    local amount = math.max(reduce.threshold, math.floor(eligible * reduce.percent / 100))
+    if amount >= limits.maxQuantity then return limits end
+    local reduced = {}
+    for k, v in pairs(limits) do reduced[k] = v end
+    reduced.maxQuantity = amount
+    return reduced
+end
+
+--[[
   The highest server price we still accept for `quantity` commodity units.
 
   Between the search and the server's price check, other players may buy some of the cheap

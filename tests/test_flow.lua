@@ -210,8 +210,12 @@ check("fast: falls back to Buy button", Flow.state, "ready")
 MyAuctionAddonDB.fastMode = nil
 Flow.autoQuoteFailures = 0
 Flow:Done()
-fire("AUCTION_HOUSE_SHOW")                 -- opening the AH clears the counter
-check("counter cleared on AH open", ns.Stats.bought, 0)
+local boughtBefore = ns.Stats.bought
+fire("AUCTION_HOUSE_SHOW")
+check("counter kept when the AH opens", ns.Stats.bought, boughtBefore)
+check("counter is the saved table", ns.Stats, MyAuctionAddonDB.stats)
+ns:ResetStats()                            -- the Reset button
+check("Reset clears the counter", ns.Stats.bought, 0)
 limits.maxQuantity = 10                    -- 25 listed at or under 1g 60s, we want 10
 local cheap10 = 5 * (1 * g + 20 * s) + 5 * (1 * g + 60 * s)   -- what the search shows
 local allowed10 = 10 * (1 * g + 60 * s)                       -- all 10 at 1g 60s
@@ -245,6 +249,21 @@ money = money - cheap10
 fire("PLAYER_MONEY"); fire("COMMODITY_PURCHASE_SUCCEEDED")
 check("bought counted", ns.Stats.bought, 1)
 check("bought -> back to Search", Flow.state, "idle")
+
+-- 11. "Buy less when many are found": 25 under the price, setting 10 / 50% -> buy 12 ----
+limits.maxQuantity = 40
+MyAuctionAddonDB.reduce = { enabled = true, threshold = 10, percent = 50 }
+click(); fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
+check("buy less: price check for 12 of 25", calls[#calls], "start 12")
+-- cheapest 12 = 5 @ 1g20 + 7 @ 1g60. Others buy 10 cheap ones: the 12 now all cost 1g60,
+-- still under the max thanks to the cushion -> still offered.
+fire("COMMODITY_PRICE_UPDATED", 0, 12 * (1 * g + 60 * s))
+check("buy less: rise inside the cushion -> CONFIRM", Flow.state, "confirm")
+Flow:Cancel()
+MyAuctionAddonDB.reduce.enabled = false
+click(); fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
+check("buy less off: all 25", calls[#calls], "start 25")
+Flow:Cancel()
 
 io.stdout:write(("%d passed, %d failed\n"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)
