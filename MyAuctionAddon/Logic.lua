@@ -1,0 +1,116 @@
+--[[
+  Logic.lua: works out WHAT you would buy. No UI, no game calls, just math.
+  This makes it easy to read and to reason about: given the auctions and your limits,
+  which auctions fit?
+
+  Limits (see Core.lua):
+    maxUnitPrice   highest price you accept per single item (must be > 0)
+    maxQuantity    most items to buy in one buy action (must be > 0)
+    maxTotalPrice  most copper to spend in one buy action (0 = no limit)
+]]
+local _, ns = ...
+
+local function LimitsUsable(limits)
+    return limits and (limits.maxUnitPrice or 0) > 0 and (limits.maxQuantity or 0) > 0
+end
+
+--[[
+  Commodities (stackable goods like cloth or herbs): you buy an AMOUNT, and the server
+  takes the cheapest units first. So we walk the price levels from cheapest upward.
+
+  rows: { {unitPrice = copper, quantity = n}, ... } sorted cheapest first
+  returns nil (nothing to buy) or { kind = "commodity", quantity = n, totalCost = copper }
+]]
+function ns.BuildCommodityPlan(rows, limits)
+    if not LimitsUsable(limits) then return nil end
+
+    local quantity, cost, highest = 0, 0, 0
+    for _, row in ipairs(rows) do
+        if row.unitPrice > limits.maxUnitPrice then
+            break -- every row after this is even more expensive
+        end
+
+        local take = math.min(row.quantity, limits.maxQuantity - quantity)
+
+        if limits.maxTotalPrice > 0 then
+            local affordable = math.floor((limits.maxTotalPrice - cost) / row.unitPrice)
+            take = math.min(take, affordable)
+        end
+
+        if take <= 0 then break end
+        quantity = quantity + take
+        cost = cost + take * row.unitPrice
+        highest = row.unitPrice
+    end
+
+    if quantity == 0 then return nil end
+    return { kind = "commodity", quantity = quantity, totalCost = cost, highestUnitPrice = highest }
+end
+
+--[[
+  The highest server price we still accept for `quantity` commodity units.
+
+  Between the search and the server's price check, other players may buy some of the cheap
+  units. The server then fills our amount a little further up the price list, so the total
+  rises, even though every unit may still be at or under your max price.
+
+  Other buyers always get the CHEAPEST units first. So the most our amount can cost while
+  every unit is still at or under your max price is: the `quantity` MOST EXPENSIVE units
+  among those at or under the max. If the server had to use even one unit above your max,
+  the total would be higher than that, and we refuse it.
+  Also capped by your max total price (if set).
+
+  rows: the search rows, sorted cheapest first. Returns copper.
+]]
+function ns.CommodityAllowedTotal(rows, limits, quantity)
+    local allowed, need = 0, quantity
+    -- Walk from the most expensive row at or under the max downwards.
+    for i = #rows, 1, -1 do
+        local row = rows[i]
+        if row.unitPrice <= limits.maxUnitPrice and need > 0 then
+            local take = math.min(row.quantity, need)
+            allowed = allowed + take * row.unitPrice
+            need = need - take
+        end
+    end
+    if limits.maxTotalPrice > 0 then
+        allowed = math.min(allowed, limits.maxTotalPrice)
+    end
+    return allowed
+end
+
+--[[
+  Normal items (gear etc.): each auction is bought whole, by its auctionID.
+  An auction may be a stack, so we compare the price per item.
+
+  rows: { {auctionID = id, buyout = copper or nil, quantity = n, unitPrice = copper or nil}, ... }
+  returns nil or { kind = "item", auctions = { row, row, ... }, quantity = n, totalCost = copper }
+]]
+function ns.BuildItemPlan(rows, limits)
+    if not LimitsUsable(limits) then return nil end
+
+    -- Only auctions with a buyout price can be bought instantly.
+    local candidates = {}
+    for _, row in ipairs(rows) do
+        if row.buyout and row.buyout > 0 and row.unitPrice <= limits.maxUnitPrice then
+            table.insert(candidates, row)
+        end
+    end
+    table.sort(candidates, function(a, b) return a.unitPrice < b.unitPrice end)
+
+    local picked, quantity, cost, highest = {}, 0, 0, 0
+    for _, row in ipairs(candidates) do
+        local fitsQuantity = quantity + row.quantity <= limits.maxQuantity
+        local fitsTotal = limits.maxTotalPrice == 0 or cost + row.buyout <= limits.maxTotalPrice
+        -- If a big stack doesn't fit we keep looking: a smaller one later might.
+        if fitsQuantity and fitsTotal then
+            table.insert(picked, row)
+            quantity = quantity + row.quantity
+            cost = cost + row.buyout
+            highest = math.max(highest, row.unitPrice)
+        end
+    end
+
+    if #picked == 0 then return nil end
+    return { kind = "item", auctions = picked, quantity = quantity, totalCost = cost, highestUnitPrice = highest }
+end

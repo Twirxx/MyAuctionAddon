@@ -1,0 +1,18 @@
+## Interface: 16001
+## Title: MyAuctionAddon
+## Notes: Quick-buy one item at the Auction House within your price limits. You click every purchase yourself.
+## Author: You
+## Version: 0.1.0
+## SavedVariables: MyAuctionAddonDB
+## SavedVariablesPerCharacter: MyAuctionAddonCharDB
+
+# IMPORTANT: the "Interface" number above is a guess for WoW: Forever.
+# In game, type   /maa api   and put the number it prints on the Interface line.
+# (Until then, tick "Load out of date AddOns" in the AddOns list at character select.)
+
+# Files load top to bottom, so helpers come first.
+Core.lua
+Logic.lua
+Search.lua
+Purchase.lua
+UI.lua

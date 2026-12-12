@@ -1,0 +1,806 @@
+--[[
+  UI.lua: everything you see.
+
+  We add a "Quick Buy" tab to the Auction House window. Clicking it shows our panel on top of
+  Blizzard's content. The panel has three columns:
+    1. Choose item   (drag an item in, shift-click a link, or search by name)
+    2. Limits        (max price per item, max amount, max total)
+    3. Auctions      (what's listed, green = within your price limit)
+  ...and the big button at the bottom right, which is the ONE spot you click.
+
+  Frames 101: CreateFrame(type, globalName, parent, template) makes a UI element.
+  :SetPoint(point, relativeTo, relativePoint, x, y) places it relative to another frame.
+  Negative y moves DOWN.
+]]
+local _, ns = ...
+
+local UI = {}
+ns.UI = UI
+
+local NUM_BROWSE_ROWS = 12
+local NUM_RESULT_ROWS = 14
+local ROW_HEIGHT = 18
+
+-- Bottom area, measured in pixels UP from the bottom edge of the panel. Everything here is
+-- anchored to the bottom, so the log and the status line can never overlap:
+--   big button:  20 .. 68
+--   status line: top at STATUS_TOP, room for 2 lines below it (down to just above the button)
+--   one empty line
+--   log:         last row ends at LOG_BOTTOM, the other rows stack upwards
+local BIG_BUTTON_BOTTOM, BIG_BUTTON_HEIGHT = 20, 48
+local STATUS_TOP = BIG_BUTTON_BOTTOM + BIG_BUTTON_HEIGHT + 36
+local LOG_ROW_HEIGHT = 15
+local LOG_BOTTOM = STATUS_TOP + LOG_ROW_HEIGHT -- one line of space above the status line
+local COL2_X = 300
+
+-- Some item functions moved into C_Item in newer clients; use whichever exists.
+local GetItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+local GetItemIcon = (C_Item and C_Item.GetItemIconByID) or GetItemIcon
+local GetDetailedItemLevelInfo = (C_Item and C_Item.GetDetailedItemLevelInfo) or GetDetailedItemLevelInfo
+
+-------------------------------------------------------------------------------
+-- Small building blocks
+-------------------------------------------------------------------------------
+local function Label(parent, text, font)
+    local fs = parent:CreateFontString(nil, "OVERLAY", font or "GameFontNormal")
+    fs:SetText(text)
+    fs:SetJustifyH("LEFT")
+    return fs
+end
+
+local function EditBox(parent, width)
+    local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+    box:SetSize(width, 20)
+    box:SetAutoFocus(false)
+    box:SetScript("OnEscapePressed", box.ClearFocus)
+    return box
+end
+
+local function Button(parent, text, width, height)
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(width, height or 22)
+    b:SetText(text)
+    return b
+end
+
+-------------------------------------------------------------------------------
+-- Selecting an item
+-------------------------------------------------------------------------------
+-- sel = { itemID, itemLevel, itemSuffix, battlePetSpeciesID } (the parts of an AH "itemKey")
+function UI:SelectItem(sel)
+    MyAuctionAddonCharDB.selected = sel
+    ns.Flow:Reset("Item selected. Set your limits, then press Search.")
+    self:ShowSelectedItem()
+    self:LoadLimits()
+end
+
+function UI:SelectItemFromLink(link)
+    local itemID = link and tonumber(link:match("item:(%d+)"))
+    if not itemID then return end
+
+    -- Gear is listed per item level, so it needs the level in its key. Other items use 0.
+    local itemLevel = 0
+    local equipLoc = select(9, GetItemInfo(link))
+    if equipLoc and equipLoc ~= "" and GetDetailedItemLevelInfo then
+        itemLevel = GetDetailedItemLevelInfo(link) or 0
+    end
+    self:SelectItem({ itemID = itemID, itemLevel = itemLevel, itemSuffix = 0, battlePetSpeciesID = 0 })
+end
+
+-- Shows icon and name. Item names may not be loaded yet; then we wait for them.
+function UI:ShowSelectedItem()
+    local sel = MyAuctionAddonCharDB.selected
+    local p = self.panel
+    if not sel then
+        p.itemIcon:SetTexture(nil)
+        p.itemName:SetText("|cff888888No item selected|r")
+        return
+    end
+    p.itemIcon:SetTexture(GetItemIcon(sel.itemID))
+    local name, _, quality = GetItemInfo(sel.itemID)
+    if name then
+        local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+        p.itemName:SetText(color and color.hex and (color.hex .. name .. "|r") or name)
+    else
+        p.itemName:SetText("Loading...")
+        if Item and Item.CreateFromItemID then
+            Item:CreateFromItemID(sel.itemID):ContinueOnItemLoad(function() self:ShowSelectedItem() end)
+        end
+    end
+end
+
+-- Taking an item that is held on the mouse cursor (dragged from your bags).
+local function TakeCursorItem()
+    local kind, _, link = GetCursorInfo()
+    if kind == "item" and link then
+        ClearCursor()
+        UI:SelectItemFromLink(link)
+    end
+end
+
+-------------------------------------------------------------------------------
+-- Limits
+-------------------------------------------------------------------------------
+function UI:LoadLimits()
+    local p = self.panel
+    local sel = MyAuctionAddonCharDB.selected
+    local enabled = sel ~= nil
+    for _, box in ipairs({ p.unitBox, p.qtyBox, p.totalBox }) do
+        box:SetEnabled(enabled)
+        if not enabled then box:SetText("") end
+    end
+    if not sel then return end
+
+    local limits = ns:GetLimits(sel.itemID)
+    p.unitBox:SetText(limits.maxUnitPrice > 0 and ns.FormatMoneyPlain(limits.maxUnitPrice) or "")
+    p.qtyBox:SetText(tostring(limits.maxQuantity))
+    p.totalBox:SetText(limits.maxTotalPrice > 0 and ns.FormatMoneyPlain(limits.maxTotalPrice) or "")
+end
+
+-- Reads the three boxes, saves valid values, and puts back the old value for invalid input.
+function UI:SaveLimits()
+    local p = self.panel
+    local sel = MyAuctionAddonCharDB.selected
+    if not sel then return end
+    local limits = ns:GetLimits(sel.itemID)
+
+    local unit = ns.ParseMoney(p.unitBox:GetText())
+    if unit then limits.maxUnitPrice = unit end
+
+    local qty = tonumber(p.qtyBox:GetText())
+    if qty and qty >= 1 then limits.maxQuantity = math.floor(qty) end
+
+    local total = ns.ParseMoney(p.totalBox:GetText())
+    if total then limits.maxTotalPrice = total end
+
+    self:LoadLimits()      -- show the cleaned-up values
+    ns.Flow:RecomputePlan() -- and re-check the current results against them
+end
+
+-- anchorIsBox: the previous row's edit box is indented 6px, so step back to line up.
+local function LimitBox(parent, labelText, hint, anchor, anchorIsBox)
+    local label = Label(parent, labelText)
+    label:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", anchorIsBox and -6 or 0, -10)
+    local box = EditBox(parent, 120)
+    box:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 6, -4)
+    local hintText = Label(parent, hint, "GameFontDisableSmall")
+    hintText:SetPoint("LEFT", box, "RIGHT", 8, 0)
+    box:SetScript("OnEnterPressed", function(b) b:ClearFocus() end)
+    box:SetScript("OnEditFocusLost", function() UI:SaveLimits() end)
+    return box, box -- second value: anchor for the next row
+end
+
+-------------------------------------------------------------------------------
+-- Browse (find item by name) list
+-------------------------------------------------------------------------------
+function UI:ShowBrowseResults(results)
+    local p = self.panel
+    p.browseResults = results
+    for i, row in ipairs(p.browseRows) do
+        local result = results[i]
+        if result then
+            local info = C_AuctionHouse.GetItemKeyInfo(result.itemKey)
+            local name = info and info.itemName or GetItemInfo(result.itemKey.itemID) or "Loading..."
+            row.text:SetText(name)
+            row.icon:SetTexture(info and info.iconFileID or GetItemIcon(result.itemKey.itemID))
+            row.itemKey = result.itemKey
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+    if #results == 0 then
+        p.browseHint:SetText("Nothing found.")
+    elseif #results > NUM_BROWSE_ROWS then
+        p.browseHint:SetText(("%d found, showing %d. Type more of the name."):format(#results, NUM_BROWSE_ROWS))
+    else
+        p.browseHint:SetText("Click an item to select it:")
+    end
+end
+
+-- Item names arrive a bit later; refresh the list when one does.
+ns:On("ITEM_KEY_ITEM_INFO_RECEIVED", function()
+    if UI.panel and UI.panel.browseResults then
+        UI:ShowBrowseResults(UI.panel.browseResults)
+    end
+end)
+
+-------------------------------------------------------------------------------
+-- Auctions list (right column)
+-------------------------------------------------------------------------------
+function UI:ShowResults()
+    local p = self.panel
+    local rows = ns.Flow.rows or {}
+    local sel = MyAuctionAddonCharDB.selected
+    local maxUnit = sel and ns:GetLimits(sel.itemID).maxUnitPrice or 0
+
+    -- Show cheapest first.
+    local sorted = {}
+    for _, r in ipairs(rows) do table.insert(sorted, r) end
+    table.sort(sorted, function(a, b) return (a.unitPrice or math.huge) < (b.unitPrice or math.huge) end)
+
+    for i, line in ipairs(p.resultRows) do
+        local r = sorted[i]
+        if r then
+            line.qty:SetText(r.quantity .. " x")
+            if r.unitPrice then
+                line.price:SetText(ns.FormatMoney(r.unitPrice))
+                local good = r.unitPrice <= maxUnit
+                line.bg:SetColorTexture(good and 0 or 0.3, good and 0.4 or 0.3, 0, good and 0.35 or 0.15)
+            else
+                line.price:SetText("|cff888888bid only|r")
+                line.bg:SetColorTexture(0.2, 0.2, 0.2, 0.15)
+            end
+            line:Show()
+        else
+            line:Hide()
+        end
+    end
+    p.resultsFooter:SetText(#sorted > NUM_RESULT_ROWS and ("+ %d more"):format(#sorted - NUM_RESULT_ROWS) or "")
+end
+
+-------------------------------------------------------------------------------
+-- Purchase log (middle column, under the limits)
+-------------------------------------------------------------------------------
+function UI:ShowLog()
+    local p = self.panel
+    if not p then return end
+    local log = MyAuctionAddonDB.log
+    for i, row in ipairs(p.logRows) do
+        local e = log[i]
+        row.entry = e
+        if e then
+            row.icon:SetTexture(GetItemIcon(e.itemID))
+            row.time:SetText(date(ns.LOG_TIME_FORMAT, e.time))
+            row.qty:SetText(e.quantity .. " x")
+            -- Plain "1g 52s 30c" text: coin icons would not fit both prices in the column.
+            local accepted = ns.AveragePrice(e, "acceptedCost")
+            local paid = ns.AveragePrice(e, "paidCost")
+            row.accepted:SetText(ns.FormatMoneyPlain(accepted))
+            row.paid:SetText(paid and ns.FormatMoneyPlain(paid) or "?")
+            -- Paid colour: white = same as accepted, red = more, green = less, grey = unknown.
+            local paidTotal, acceptedTotal = e.paidCost, e.acceptedCost or e.totalCost
+            if not paidTotal then
+                row.paid:SetTextColor(0.5, 0.5, 0.5)
+            elseif paidTotal > acceptedTotal then
+                row.paid:SetTextColor(1, 0.3, 0.3)
+            elseif paidTotal < acceptedTotal then
+                row.paid:SetTextColor(0.3, 1, 0.3)
+            else
+                row.paid:SetTextColor(1, 1, 1)
+            end
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+    p.logEmpty:SetShown(#log == 0)
+end
+
+-------------------------------------------------------------------------------
+-- The big button: same spot for Search, Buy and Confirm
+-------------------------------------------------------------------------------
+function UI:Refresh()
+    if not self.panel then return end
+    local p, flow = self.panel, ns.Flow
+    local b = p.bigButton
+    local state = flow.state
+
+    p.status:SetText(flow.status or "")
+    p.cancelButton:SetShown(state == "quoting" or state == "confirm")
+
+    if state == "idle" then
+        b:SetText("Search")
+        b:SetEnabled(MyAuctionAddonCharDB.selected ~= nil)
+    elseif state == "searching" then
+        b:SetText("Searching...")
+        b:Disable()
+    elseif state == "ready" then
+        local plan = flow.plan
+        local qty, cost = plan.quantity, plan.totalCost
+        if plan.kind == "item" then
+            local a = plan.auctions[plan.index]
+            qty, cost = a.quantity, a.buyout
+        end
+        b:SetText(("|cff00ff00Buy %d for|r %s"):format(qty, ns.FormatMoney(cost)))
+        b:Enable()
+    elseif state == "quoting" then
+        b:SetText("Checking price...")
+        b:Disable()
+    elseif state == "confirm" then
+        local plan = flow.plan
+        local qty, cost = plan.quantity, plan.totalCost
+        if plan.kind == "item" then
+            local a = plan.auctions[plan.index]
+            qty, cost = a.quantity, a.buyout
+        end
+        b:SetText(("|cffffd100CONFIRM %d for|r %s"):format(qty, ns.FormatMoney(cost)))
+        b:Enable()
+    elseif state == "buying" then
+        b:SetText("Buying...")
+        b:Disable()
+    end
+
+    self:ShowResults()
+end
+
+-------------------------------------------------------------------------------
+-- Building the panel
+-------------------------------------------------------------------------------
+function UI:CreatePanel()
+    local p = CreateFrame("Frame", "MyAuctionAddonPanel", AuctionHouseFrame)
+    self.panel = p
+    -- Cover Blizzard's content area (below the title and tabs area, above the bottom tabs).
+    p:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPLEFT", 6, -26)
+    p:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", -6, 4)
+    p:SetFrameStrata("HIGH") -- see UI:ShowPanel
+    p:EnableMouse(true) -- so clicks don't fall through to Blizzard's frames underneath
+    p:Hide()
+
+    local bg = p:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0.06, 0.06, 0.07, 0.98)
+
+    local title = Label(p, "Quick Buy", "GameFontNormalLarge")
+    title:SetPoint("TOP", 0, -8)
+
+    ---------------------------------------------------------------- column 1: item
+    local col1 = Label(p, "1. Choose item")
+    col1:SetPoint("TOPLEFT", 16, -40)
+
+    local itemButton = CreateFrame("Button", nil, p)
+    itemButton:SetSize(40, 40)
+    itemButton:SetPoint("TOPLEFT", col1, "BOTTOMLEFT", 0, -8)
+    local slotBg = itemButton:CreateTexture(nil, "BACKGROUND")
+    slotBg:SetAllPoints()
+    slotBg:SetColorTexture(0.2, 0.2, 0.2, 1)
+    p.itemIcon = itemButton:CreateTexture(nil, "ARTWORK")
+    p.itemIcon:SetAllPoints()
+    itemButton:SetScript("OnReceiveDrag", TakeCursorItem)
+    itemButton:SetScript("OnClick", TakeCursorItem)
+    itemButton:SetScript("OnEnter", function(btn)
+        local sel = MyAuctionAddonCharDB.selected
+        GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+        if sel then
+            GameTooltip:SetItemByID(sel.itemID)
+        else
+            GameTooltip:SetText("Drag an item from your bags here")
+        end
+        GameTooltip:Show()
+    end)
+    itemButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    p.itemName = Label(p, "", "GameFontHighlightLarge")
+    p.itemName:SetPoint("LEFT", itemButton, "RIGHT", 10, 0)
+    p.itemName:SetWidth(230)
+
+    local findHint = Label(p, "Drag an item onto the square, shift-click\na link into the box, or search by name:", "GameFontHighlightSmall")
+    findHint:SetPoint("TOPLEFT", itemButton, "BOTTOMLEFT", 0, -10)
+
+    local nameBox = EditBox(p, 190)
+    nameBox:SetPoint("TOPLEFT", findHint, "BOTTOMLEFT", 6, -6)
+    p.nameBox = nameBox
+    local findButton = Button(p, "Find", 70)
+    findButton:SetPoint("LEFT", nameBox, "RIGHT", 6, 0)
+
+    local function DoFind()
+        local text = nameBox:GetText()
+        if text == "" then return end
+        nameBox:ClearFocus()
+        p.browseHint:SetText("Searching...")
+        ns.Search:ByName(text, function(results) UI:ShowBrowseResults(results) end)
+    end
+    nameBox:SetScript("OnEnterPressed", DoFind)
+    findButton:SetScript("OnClick", DoFind)
+
+    p.browseHint = Label(p, "", "GameFontDisableSmall")
+    p.browseHint:SetPoint("TOPLEFT", nameBox, "BOTTOMLEFT", -6, -8)
+
+    p.browseRows = {}
+    for i = 1, NUM_BROWSE_ROWS do
+        local row = CreateFrame("Button", nil, p)
+        row:SetSize(270, ROW_HEIGHT)
+        row:SetPoint("TOPLEFT", p.browseHint, "BOTTOMLEFT", 0, -4 - (i - 1) * ROW_HEIGHT)
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(16, 16)
+        row.icon:SetPoint("LEFT")
+        row.text = Label(row, "", "GameFontHighlightSmall")
+        row.text:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
+        row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        row:SetScript("OnClick", function(r)
+            local k = r.itemKey
+            UI:SelectItem({ itemID = k.itemID, itemLevel = k.itemLevel, itemSuffix = k.itemSuffix,
+                            battlePetSpeciesID = k.battlePetSpeciesID })
+        end)
+        row:Hide()
+        p.browseRows[i] = row
+    end
+
+    ---------------------------------------------------------------- column 2: limits
+    -- (The "press Enter to save" hint is in the title, to leave room for the log below.)
+    local col2 = Label(p, "2. Limits per item |cff888888(Enter saves)|r")
+    col2:SetPoint("TOPLEFT", COL2_X, -40)
+
+    local anchor
+    p.unitBox, anchor = LimitBox(p, "Max price per item", "e.g. 1g 20s", col2)
+    p.qtyBox, anchor = LimitBox(p, "Max amount per buy", "items", anchor, true)
+    p.totalBox, anchor = LimitBox(p, "Max total per buy", "empty = no limit", anchor, true)
+
+    ---------------------------------------------------------------- purchase log (under the limits)
+    -- Built from the bottom up (see LOG_BOTTOM at the top of this file).
+    local logTop = LOG_BOTTOM + ns.LOG_SIZE * LOG_ROW_HEIGHT -- top edge of the first row
+
+    -- Columns (x position inside a row): icon | time | amount | accepted per piece | paid per piece
+    local COL_TIME, COL_QTY, COL_ACCEPTED, COL_PAID = 17, 106, 150, 212
+    local function HeaderLabel(text, x)
+        local h = Label(p, text, "GameFontDisableSmall")
+        h:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", COL2_X + x, logTop + 2)
+        return h
+    end
+    HeaderLabel("time", COL_TIME)
+    HeaderLabel("amount", COL_QTY)
+    HeaderLabel("accepted", COL_ACCEPTED)
+    HeaderLabel("paid (each)", COL_PAID)
+
+    local logTitle = Label(p, ("Last %d purchases"):format(ns.LOG_SIZE))
+    logTitle:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", COL2_X, logTop + 16)
+
+    p.logRows = {}
+    for i = 1, ns.LOG_SIZE do
+        local row = CreateFrame("Frame", nil, p)
+        row:SetSize(275, LOG_ROW_HEIGHT)
+        -- Row 1 (newest) at the top, row LOG_SIZE ends at LOG_BOTTOM.
+        row:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", COL2_X, LOG_BOTTOM + (ns.LOG_SIZE - i) * LOG_ROW_HEIGHT)
+        row:EnableMouse(true)
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(13, 13)
+        row.icon:SetPoint("LEFT")
+        row.time = Label(row, "", "GameFontHighlightSmall")
+        row.time:SetPoint("LEFT", COL_TIME, 0)
+        row.qty = Label(row, "", "GameFontHighlightSmall")
+        row.qty:SetPoint("LEFT", COL_QTY, 0)
+        row.qty:SetWidth(36)
+        row.qty:SetJustifyH("RIGHT")
+        row.accepted = Label(row, "", "GameFontHighlightSmall")
+        row.accepted:SetPoint("LEFT", COL_ACCEPTED, 0)
+        row.paid = Label(row, "", "GameFontHighlightSmall")
+        row.paid:SetPoint("LEFT", COL_PAID, 0)
+        -- Hover for the full details.
+        row:SetScript("OnEnter", function(r)
+            local e = r.entry
+            if not e then return end
+            GameTooltip:SetOwner(r, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(e.name)
+            GameTooltip:AddLine(date("%d.%m.%Y  %H:%M:%S", e.time), 0.7, 0.7, 0.7)
+            GameTooltip:AddDoubleLine("Items bought", e.quantity, 1, 1, 1, 1, 1, 1)
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddDoubleLine("", "per piece / total", 1, 1, 1, 0.7, 0.7, 0.7)
+            local function PriceLine(label, field)
+                local avg = ns.AveragePrice(e, field)
+                local total = e[field] or (field == "acceptedCost" and e.totalCost)
+                GameTooltip:AddDoubleLine(label,
+                    avg and (ns.FormatMoney(avg) .. "  /  " .. ns.FormatMoney(total)) or "unknown",
+                    1, 1, 1, 1, 1, 1)
+            end
+            if e.searchCost then PriceLine("Search result", "searchCost") end
+            PriceLine("Accepted (confirmed)", "acceptedCost")
+            PriceLine("Actually paid", "paidCost")
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        p.logRows[i] = row
+    end
+
+    p.logEmpty = Label(p, "No purchases yet.", "GameFontDisableSmall")
+    p.logEmpty:SetPoint("TOPLEFT", p, "BOTTOMLEFT", COL2_X, logTop - 2)
+
+    ---------------------------------------------------------------- column 3: auctions
+    local col3 = Label(p, "3. Auctions (cheapest first)")
+    col3:SetPoint("TOPLEFT", p, "TOPRIGHT", -205, -40)
+
+    p.resultRows = {}
+    for i = 1, NUM_RESULT_ROWS do
+        local line = CreateFrame("Frame", nil, p)
+        line:SetSize(190, ROW_HEIGHT)
+        line:SetPoint("TOPLEFT", col3, "BOTTOMLEFT", 0, -6 - (i - 1) * ROW_HEIGHT)
+        line.bg = line:CreateTexture(nil, "BACKGROUND")
+        line.bg:SetAllPoints()
+        line.qty = Label(line, "", "GameFontHighlightSmall")
+        line.qty:SetPoint("LEFT", 4, 0)
+        line.qty:SetWidth(50)
+        line.qty:SetJustifyH("RIGHT")
+        line.price = Label(line, "", "GameFontHighlightSmall")
+        line.price:SetPoint("LEFT", line.qty, "RIGHT", 8, 0)
+        line:Hide()
+        p.resultRows[i] = line
+    end
+    p.resultsFooter = Label(p, "", "GameFontDisableSmall")
+    p.resultsFooter:SetPoint("TOPLEFT", col3, "BOTTOMLEFT", 4, -10 - NUM_RESULT_ROWS * ROW_HEIGHT)
+
+    ---------------------------------------------------------------- the click spot
+    -- One big button. It never moves; only its text and action change.
+    local big = Button(p, "Search", 240, 48)
+    big:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -20, BIG_BUTTON_BOTTOM)
+    big:SetNormalFontObject("GameFontNormalLarge")
+    big:SetHighlightFontObject("GameFontHighlightLarge")
+    big:SetDisabledFontObject("GameFontDisableLarge")
+    -- React when the mouse button goes DOWN instead of when it is released:
+    -- saves the time your finger needs to let go (still a real click, as Blizzard requires).
+    big:RegisterForClicks("LeftButtonDown")
+    big:SetScript("OnClick", function() ns.Flow:Click() end)
+    p.bigButton = big
+
+    -- Cancel sits to the LEFT, away from the click spot, so you can't hit it by accident.
+    local cancel = Button(p, "Cancel", 90, 26)
+    cancel:SetPoint("RIGHT", big, "LEFT", -16, 0)
+    cancel:SetScript("OnClick", function() ns.Flow:Cancel() end)
+    p.cancelButton = cancel
+
+    p.status = Label(p, "", "GameFontHighlight")
+    -- Fixed top edge; a long message wraps DOWN (max 2 lines), never up into the log.
+    p.status:SetPoint("TOPRIGHT", p, "BOTTOMRIGHT", -20, STATUS_TOP)
+    p.status:SetJustifyH("RIGHT")
+    p.status:SetJustifyV("TOP")
+    p.status:SetWidth(460)
+    p.status:SetHeight(STATUS_TOP - BIG_BUTTON_BOTTOM - BIG_BUTTON_HEIGHT - 4)
+    if p.status.SetMaxLines then p.status:SetMaxLines(2) end
+
+    -- Outcome counter: one short line bottom-left; hover it for the explanation.
+    local stats = CreateFrame("Frame", nil, p)
+    stats:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 16, BIG_BUTTON_BOTTOM)
+    stats:SetSize(300, 16)
+    stats:EnableMouse(true)
+    stats.text = Label(stats, "", "GameFontHighlightSmall")
+    stats.text:SetPoint("LEFT")
+    stats:SetScript("OnEnter", function(f) UI:ShowStatsTooltip(f) end)
+    stats:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    p.stats = stats
+    self:ShowStats()
+
+    self:ShowSelectedItem()
+    self:LoadLimits()
+    self:ShowLog()
+    self:Refresh()
+end
+
+-------------------------------------------------------------------------------
+-- The tab
+-------------------------------------------------------------------------------
+-- Blizzard's AH tabs (Buy / Sell / Auctions).
+-- Careful: the tab template adds OUR tab to AuctionHouseFrame.Tabs as well, so we
+-- return a copy of that list without our own tab.
+local function BlizzardTabs()
+    local tabs = {}
+    for _, tab in ipairs(AuctionHouseFrame.Tabs or {}) do
+        if tab ~= UI.tab and tab:GetName() ~= "MyAuctionAddonTab" then
+            table.insert(tabs, tab)
+        end
+    end
+    if #tabs == 0 then
+        -- Fallback: the tabs' global names in the modern AH window.
+        for _, name in ipairs({ "AuctionHouseFrameBuyTab", "AuctionHouseFrameSellTab", "AuctionHouseFrameAuctionsTab" }) do
+            if _G[name] then table.insert(tabs, _G[name]) end
+        end
+    end
+    return tabs
+end
+
+local function FindTabTemplate()
+    local candidates = { "AuctionHouseFrameTabTemplate", "PanelTabButtonTemplate", "CharacterFrameTabButtonTemplate" }
+    if C_XMLUtil and C_XMLUtil.GetTemplateInfo then
+        for _, name in ipairs(candidates) do
+            if C_XMLUtil.GetTemplateInfo(name) then return name end
+        end
+    end
+    return "PanelTabButtonTemplate"
+end
+
+function UI:ShowPanel()
+    for _, tab in ipairs(BlizzardTabs()) do PanelTemplates_DeselectTab(tab) end
+    PanelTemplates_SelectTab(self.tab)
+    local p = self.panel
+    -- One drawing layer ("strata") above the AH window, so none of Blizzard's AH parts can
+    -- cover it. (On the same layer, some of them were drawn on top of our panel.)
+    p:SetFrameStrata("HIGH")
+    p:Show()
+    p:Raise()
+    self:HookOtherTabs() -- catch tabs other addons added since last time
+    self:ShowLog()
+    self:Refresh()
+    self:Diagnose("after opening")
+end
+
+-------------------------------------------------------------------------------
+-- Outcome counter (numbers come from ns.Stats in Core.lua)
+-------------------------------------------------------------------------------
+local STAT_INFO = {
+    -- key, short label, color, explanation for the tooltip
+    { "bought", "Bought", "00ff00", "Purchases that went through." },
+    { "failed", "Failed", "ff3333", "You clicked CONFIRM, but the server refused: by then someone else had "
+        .. "bought some of the cheap units, so your amount would have cost more than the price you confirmed. "
+        .. "Nothing was bought. Smaller amounts per buy fail less often." },
+    { "priceRose", "Price up", "ff9900", "Before CONFIRM appeared, the price had risen so much that your amount "
+        .. "would include items above your max price (or above your max total). Not offered." },
+    { "gone", "Gone", "ff9900", "Before CONFIRM appeared, the server said those auctions no longer exist." },
+    { "noAnswer", "No answer", "ff9900", "The server didn't answer the price check or the purchase in time." },
+}
+
+function UI:ShowStats()
+    local p = self.panel
+    if not p or not p.stats then return end
+    local parts = {}
+    for _, info in ipairs(STAT_INFO) do
+        local n = ns.Stats[info[1]] or 0
+        local color = n > 0 and info[3] or "777777"
+        table.insert(parts, ("|cff%s%s %d|r"):format(color, info[2], n))
+    end
+    p.stats.text:SetText(table.concat(parts, "  |cff555555·|r  "))
+    p.stats:SetWidth(p.stats.text:GetStringWidth() + 4)
+    -- If the tooltip is open, refresh it too.
+    if GameTooltip:IsOwned(p.stats) then self:ShowStatsTooltip(p.stats) end
+end
+
+function UI:ShowStatsTooltip(owner)
+    GameTooltip:SetOwner(owner, "ANCHOR_TOPLEFT")
+    GameTooltip:SetText("Buy attempts since the Auction House opened")
+    for _, info in ipairs(STAT_INFO) do
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(("|cff%s%s: %d|r"):format(info[3], info[2], ns.Stats[info[1]] or 0))
+        GameTooltip:AddLine(info[4], 0.9, 0.9, 0.9, true)
+    end
+    GameTooltip:AddLine(" ")
+    local s = ns.Stats
+    if s.lastError then
+        GameTooltip:AddLine(("Last message from the server (%s):"):format(date("%H:%M:%S", s.lastErrorTime)))
+        GameTooltip:AddLine(s.lastError, 1, 0.5, 0.5, true)
+    else
+        GameTooltip:AddLine("No error messages from the server yet.", 0.6, 0.6, 0.6)
+    end
+    GameTooltip:Show()
+end
+
+-- TEMPORARY test output: prints where things are, so we can see why the panel doesn't show.
+-- Remove once the tab works.
+local hookedTabs = {} -- other tabs that already close our panel (see UI:HookOtherTabs)
+local numHooked = 0
+
+function UI:Diagnose(when)
+    local p, t, ah = self.panel, self.tab, AuctionHouseFrame
+    ns.Print(("[test] %s: panel shown=%s visible=%s size=%dx%d strata=%s level=%d alpha=%.2f"):format(
+        when, tostring(p:IsShown()), tostring(p:IsVisible()), p:GetWidth() or 0, p:GetHeight() or 0,
+        p:GetFrameStrata(), p:GetFrameLevel(), p:GetEffectiveAlpha()))
+    ns.Print(("[test] AH window: strata=%s level=%d size=%dx%d | Blizzard tabs found: %d"):format(
+        ah:GetFrameStrata(), ah:GetFrameLevel(), ah:GetWidth(), ah:GetHeight(), #BlizzardTabs()))
+    if t then
+        ns.Print(("[test] Quick Buy tab: level=%d enabled=%s mouse=%s"):format(
+            t:GetFrameLevel(), tostring(t:IsEnabled()), tostring(t:IsMouseEnabled())))
+    end
+    ns.Print(("[test] other tabs that close Quick Buy: %d"):format(numHooked))
+end
+
+function UI:HidePanel()
+    self.panel:Hide()
+    PanelTemplates_DeselectTab(self.tab)
+end
+
+-- Makes every other tab of the AH window hide our panel when clicked: Blizzard's tabs AND
+-- tabs added by other addons (e.g. Auctionator). Those addons may create their tabs after
+-- ours, so this runs again each time our panel opens and hooks any tab it hasn't seen yet.
+local function HookTab(tab)
+    if tab == UI.tab or hookedTabs[tab] or not tab.HookScript then return end
+    hookedTabs[tab] = true
+    numHooked = numHooked + 1
+    tab:HookScript("OnClick", function() UI:HidePanel() end)
+end
+
+-- Is this frame part of our own panel/tab? (Those must never close the panel.)
+local function IsOurs(frame)
+    while frame do
+        if frame == UI.panel or frame == UI.tab then return true end
+        frame = frame:GetParent()
+    end
+    return false
+end
+
+-- Does this frame belong to the AH window? True if one of its parents is the AH window,
+-- or if it is attached (anchored) to the AH window, directly or through other frames.
+-- Auctionator's tabs (from the library "LibAHTab") are NOT children of the AH window,
+-- they are only anchored to it, so checking the parents alone is not enough.
+local function BelongsToAH(frame)
+    local f = frame
+    while f do
+        if f == AuctionHouseFrame then return true end
+        f = f:GetParent()
+    end
+    f = frame
+    for _ = 1, 15 do -- follow the anchor chain (tab -> previous tab -> ... -> AH window)
+        if not f.GetPoint or (f.GetNumPoints and f:GetNumPoints() == 0) then return false end
+        local _, relativeTo = f:GetPoint(1)
+        if relativeTo == AuctionHouseFrame then return true end
+        if not relativeTo or relativeTo == f then return false end
+        f = relativeTo
+    end
+    return false
+end
+
+-- Is this a tab button of the AH window that isn't ours and isn't hooked yet?
+local function IsOtherAHTab(frame)
+    if hookedTabs[frame] or not frame:IsObjectType("Button") then return false end
+    local name = frame:GetName()
+    if type(name) ~= "string" or not name:find("Tab") then return false end
+    return not IsOurs(frame) and BelongsToAH(frame)
+end
+
+function UI:HookOtherTabs()
+    -- Tabs registered in the AH window's tab list (Blizzard's, and addons using its template).
+    for _, tab in ipairs(AuctionHouseFrame.Tabs or {}) do
+        HookTab(tab)
+    end
+    -- Any other named button with "Tab" in its name that belongs to the AH window
+    -- (e.g. "LibAHFrame-1.0-AuctionatorTabs_Shopping"). EnumerateFrames walks every frame.
+    if not EnumerateFrames then return end
+    local frame = EnumerateFrames()
+    while frame do
+        -- pcall: other addons sometimes replace standard frame functions with their own
+        -- (e.g. a damage meter whose GetName() returns a text object, not a name).
+        -- Such a frame is simply skipped instead of breaking the whole loop.
+        local ok, isTab = pcall(IsOtherAHTab, frame)
+        if ok and isTab then HookTab(frame) end
+        frame = EnumerateFrames(frame)
+    end
+end
+
+function UI:CreateTab()
+    local tabs = BlizzardTabs()
+    local lastTab = tabs[#tabs]
+
+    local tab = CreateFrame("Button", "MyAuctionAddonTab", AuctionHouseFrame, FindTabTemplate())
+    tab:SetText("Quick Buy")
+    if lastTab then
+        tab:SetPoint("LEFT", lastTab, "RIGHT", 3, 0)
+    else
+        tab:SetPoint("TOPLEFT", AuctionHouseFrame, "BOTTOMLEFT", 20, 2)
+    end
+    if PanelTemplates_TabResize then PanelTemplates_TabResize(tab, 0) end
+    PanelTemplates_DeselectTab(tab)
+    -- Make sure it reacts to left clicks and sits above anything overlapping it.
+    tab:RegisterForClicks("LeftButtonUp")
+    tab:SetFrameLevel(AuctionHouseFrame:GetFrameLevel() + 20)
+    -- Replace whatever the template does on click with our own handler.
+    tab:SetScript("OnClick", function()
+        ns.Print("[test] Quick Buy tab clicked") -- TEMPORARY
+        UI:ShowPanel()
+    end)
+    self.tab = tab
+
+    -- When you click any other tab, our panel steps aside.
+    self:HookOtherTabs()
+    -- And it's hidden whenever the AH window closes.
+    AuctionHouseFrame:HookScript("OnHide", function() UI:HidePanel() end)
+end
+
+-------------------------------------------------------------------------------
+-- Setup: Blizzard's AH window is only loaded when you first open the AH.
+-------------------------------------------------------------------------------
+local function TrySetup()
+    if UI.panel then return end
+    if not AuctionHouseFrame or not C_AuctionHouse then
+        ns.Print("|cffff3333This client doesn't have the modern Auction House window.|r Type /maa api and tell me the output.")
+        return
+    end
+    UI:CreatePanel()
+    UI:CreateTab()
+    ns.Print("[test] Quick Buy tab created") -- TEMPORARY
+end
+
+ns:On("AUCTION_HOUSE_SHOW", TrySetup)
+
+-- Shift-clicking an item link while our name box is focused selects that item.
+local function OnInsertLink(link)
+    if UI.panel and UI.panel.nameBox:HasFocus() and link and link:find("item:") then
+        UI.panel.nameBox:ClearFocus()
+        UI:SelectItemFromLink(link)
+    end
+end
+if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", OnInsertLink) end
+if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", OnInsertLink) end
