@@ -173,11 +173,37 @@ end
 -------------------------------------------------------------------------------
 -- Browse (find item by name) list
 -------------------------------------------------------------------------------
+-- New search results: show them from the top.
+function UI:SetBrowseResults(results)
+    self.panel.browseOffset = 0
+    self:ShowBrowseResults(results)
+end
+
+-- Scroll the list by `delta` rows (mouse wheel: +1 = up, -1 = down).
+function UI:ScrollBrowse(delta)
+    local p = self.panel
+    if not p.browseResults then return end
+    local maxOffset = math.max(0, #p.browseResults - NUM_BROWSE_ROWS)
+    p.browseOffset = math.min(maxOffset, math.max(0, (p.browseOffset or 0) - delta))
+    self:ShowBrowseResults(p.browseResults)
+end
+
+-- Shows the rows starting at p.browseOffset (how far the list is scrolled down).
 function UI:ShowBrowseResults(results)
     local p = self.panel
     p.browseResults = results
+    local offset = p.browseOffset or 0
+
+    -- Scroll bar: only shown when there are more results than rows.
+    local maxOffset = math.max(0, #results - NUM_BROWSE_ROWS)
+    p.browseScroll:SetShown(maxOffset > 0)
+    p.browseScroll:SetMinMaxValues(0, maxOffset)
+    p.browseScroll.updating = true -- SetValue below must not trigger another refresh
+    p.browseScroll:SetValue(offset)
+    p.browseScroll.updating = nil
+
     for i, row in ipairs(p.browseRows) do
-        local result = results[i]
+        local result = results[offset + i]
         if result then
             local info = C_AuctionHouse.GetItemKeyInfo(result.itemKey)
             local name = info and info.itemName or GetItemInfo(result.itemKey.itemID) or "Loading..."
@@ -192,7 +218,8 @@ function UI:ShowBrowseResults(results)
     if #results == 0 then
         p.browseHint:SetText("Nothing found.")
     elseif #results > NUM_BROWSE_ROWS then
-        p.browseHint:SetText(("%d found, showing %d. Type more of the name."):format(#results, NUM_BROWSE_ROWS))
+        p.browseHint:SetText(("%d found (%d-%d). Scroll for more:"):format(#results, offset + 1,
+            math.min(offset + NUM_BROWSE_ROWS, #results)))
     else
         p.browseHint:SetText("Click an item to select it:")
     end
@@ -388,7 +415,7 @@ function UI:CreatePanel()
         if text == "" then return end
         nameBox:ClearFocus()
         p.browseHint:SetText("Searching...")
-        ns.Search:ByName(text, function(results) UI:ShowBrowseResults(results) end)
+        ns.Search:ByName(text, function(results) UI:SetBrowseResults(results) end)
     end
     nameBox:SetScript("OnEnterPressed", DoFind)
     findButton:SetScript("OnClick", DoFind)
@@ -399,13 +426,17 @@ function UI:CreatePanel()
     p.browseRows = {}
     for i = 1, NUM_BROWSE_ROWS do
         local row = CreateFrame("Button", nil, p)
-        row:SetSize(270, ROW_HEIGHT)
+        row:SetSize(254, ROW_HEIGHT) -- leaves room for the scroll bar on the right
         row:SetPoint("TOPLEFT", p.browseHint, "BOTTOMLEFT", 0, -4 - (i - 1) * ROW_HEIGHT)
+        row:EnableMouseWheel(true)
+        row:SetScript("OnMouseWheel", function(_, delta) UI:ScrollBrowse(delta) end)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(16, 16)
         row.icon:SetPoint("LEFT")
         row.text = Label(row, "", "GameFontHighlightSmall")
         row.text:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
+        row.text:SetWidth(230)
+        row.text:SetWordWrap(false)
         row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
         row:SetScript("OnClick", function(r)
             local k = r.itemKey
@@ -415,6 +446,34 @@ function UI:CreatePanel()
         row:Hide()
         p.browseRows[i] = row
     end
+
+    -- Scroll bar right of the list: drag the handle, click the track, or use the mouse wheel
+    -- anywhere over the list. Its value is how many rows are scrolled past at the top.
+    local scroll = CreateFrame("Slider", nil, p)
+    scroll:SetOrientation("VERTICAL")
+    scroll:SetWidth(10)
+    scroll:SetPoint("TOPLEFT", p.browseRows[1], "TOPRIGHT", 4, 0)
+    scroll:SetPoint("BOTTOMLEFT", p.browseRows[NUM_BROWSE_ROWS], "BOTTOMRIGHT", 4, 0)
+    local track = scroll:CreateTexture(nil, "BACKGROUND")
+    track:SetAllPoints()
+    track:SetColorTexture(0.15, 0.15, 0.15, 1)
+    local thumb = scroll:CreateTexture(nil, "OVERLAY")
+    thumb:SetColorTexture(0.6, 0.6, 0.6, 1)
+    thumb:SetSize(10, 24)
+    scroll:SetThumbTexture(thumb)
+    scroll:SetValueStep(1)
+    if scroll.SetObeyStepOnDrag then scroll:SetObeyStepOnDrag(true) end
+    scroll:SetMinMaxValues(0, 0)
+    scroll:SetValue(0)
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel", function(_, delta) UI:ScrollBrowse(delta) end)
+    scroll:SetScript("OnValueChanged", function(s, value)
+        if s.updating or not p.browseResults then return end
+        p.browseOffset = math.floor(value + 0.5)
+        UI:ShowBrowseResults(p.browseResults)
+    end)
+    scroll:Hide()
+    p.browseScroll = scroll
 
     ---------------------------------------------------------------- column 2: limits
     -- (The "press Enter to save" hint is in the title, to leave room for the log below.)
@@ -761,23 +820,22 @@ function UI:CreateReduceSetting(below)
     self:LoadReduce()
 end
 
--- TEMPORARY test output: prints where things are, so we can see why the panel doesn't show.
--- Remove once the tab works.
+-- Diagnostics: where the panel and tabs are. Only shown with /maa debug on.
 local hookedTabs = {} -- other tabs that already close our panel (see UI:HookOtherTabs)
 local numHooked = 0
 
 function UI:Diagnose(when)
     local p, t, ah = self.panel, self.tab, AuctionHouseFrame
-    ns.Print(("[test] %s: panel shown=%s visible=%s size=%dx%d strata=%s level=%d alpha=%.2f"):format(
+    ns.Debug(("%s: panel shown=%s visible=%s size=%dx%d strata=%s level=%d alpha=%.2f"):format(
         when, tostring(p:IsShown()), tostring(p:IsVisible()), p:GetWidth() or 0, p:GetHeight() or 0,
         p:GetFrameStrata(), p:GetFrameLevel(), p:GetEffectiveAlpha()))
-    ns.Print(("[test] AH window: strata=%s level=%d size=%dx%d | Blizzard tabs found: %d"):format(
+    ns.Debug(("AH window: strata=%s level=%d size=%dx%d | Blizzard tabs found: %d"):format(
         ah:GetFrameStrata(), ah:GetFrameLevel(), ah:GetWidth(), ah:GetHeight(), #BlizzardTabs()))
     if t then
-        ns.Print(("[test] Quick Buy tab: level=%d enabled=%s mouse=%s"):format(
+        ns.Debug(("Quick Buy tab: level=%d enabled=%s mouse=%s"):format(
             t:GetFrameLevel(), tostring(t:IsEnabled()), tostring(t:IsMouseEnabled())))
     end
-    ns.Print(("[test] other tabs that close Quick Buy: %d"):format(numHooked))
+    ns.Debug(("other tabs that close Quick Buy: %d"):format(numHooked))
 end
 
 function UI:HidePanel()
@@ -870,7 +928,7 @@ function UI:CreateTab()
     tab:SetFrameLevel(AuctionHouseFrame:GetFrameLevel() + 20)
     -- Replace whatever the template does on click with our own handler.
     tab:SetScript("OnClick", function()
-        ns.Print("[test] Quick Buy tab clicked") -- TEMPORARY
+        ns.Debug("Quick Buy tab clicked")
         UI:ShowPanel()
     end)
     self.tab = tab
@@ -892,7 +950,7 @@ local function TrySetup()
     end
     UI:CreatePanel()
     UI:CreateTab()
-    ns.Print("[test] Quick Buy tab created") -- TEMPORARY
+    ns.Debug("Quick Buy tab created")
 end
 
 ns:On("AUCTION_HOUSE_SHOW", TrySetup)
