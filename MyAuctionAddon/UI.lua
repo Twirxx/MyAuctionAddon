@@ -578,7 +578,10 @@ function UI:CreatePanel()
 
     ---------------------------------------------------------------- the click spot
     -- One big button. It never moves; only its text and action change.
-    local big = Button(p, "Search", 240, 48)
+    -- It has a global name so the hotkey can press it (key bindings find buttons by name).
+    local big = CreateFrame("Button", "MyAuctionAddonBigButton", p, "UIPanelButtonTemplate")
+    big:SetSize(240, 48)
+    big:SetText("Search")
     big:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -20, BIG_BUTTON_BOTTOM)
     big:SetNormalFontObject("GameFontNormalLarge")
     big:SetHighlightFontObject("GameFontHighlightLarge")
@@ -685,9 +688,12 @@ local STAT_INFO = {
     { "failed", "Failed", "ff3333", "You clicked CONFIRM, but the server refused: by then someone else had "
         .. "bought some of the cheap units, so your amount would have cost more than the price you confirmed. "
         .. "Nothing was bought. Smaller amounts per buy fail less often." },
-    { "priceRose", "Price up", "ff9900", "Before CONFIRM appeared, the price had risen so much that your amount "
-        .. "would include items above your max price (or above your max total). Not offered." },
-    { "gone", "Gone", "ff9900", "Before CONFIRM appeared, the server said those auctions no longer exist." },
+    { "priceRose", "Price up", "ff9900", "Before CONFIRM appeared, others had bought some of the cheap items, so "
+        .. "your full amount would have included items above your max price (or max total). Nothing was "
+        .. "bought at a wrong price: the addon then asks right away for a smaller amount (what's still at "
+        .. "or under your max), or searches again if nothing is left." },
+    { "gone", "Gone", "ff9900", "Before CONFIRM appeared, the server said your amount is no longer available. "
+        .. "The addon then tries a smaller amount, or searches again." },
     { "noAnswer", "No answer", "ff9900", "The server didn't answer the price check or the purchase in time." },
 }
 
@@ -818,6 +824,103 @@ function UI:CreateReduceSetting(below)
 
     p.reduceCheck, p.thresholdBox, p.percentBox = check, thresholdBox, percentBox
     self:LoadReduce()
+
+    self:CreateHotkeySetting(check)
+end
+
+-------------------------------------------------------------------------------
+-- Hotkey: a key that presses the big button for you (Search / Buy / CONFIRM).
+-- A key press counts as "you did it" just like a mouse click: one press = one action.
+-- The key only does this while the Quick Buy tab is open; elsewhere it keeps its normal use.
+-------------------------------------------------------------------------------
+local MODIFIER_KEYS = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true,
+                        LMETA = true, RMETA = true }
+
+-- Puts the hotkey on the big button (while the panel is shown) or takes it off again.
+function UI:ApplyHotkey()
+    local p = self.panel
+    if not p or not SetOverrideBindingClick then return end
+    if InCombatLockdown and InCombatLockdown() then return end -- key bindings can't change in combat
+    ClearOverrideBindings(p)
+    local key = MyAuctionAddonDB.hotkey
+    if key and p:IsVisible() then -- (IsVisible: also false when the whole AH window closes)
+        -- "true" = takes priority over your normal key bindings while the tab is open.
+        SetOverrideBindingClick(p, true, key, "MyAuctionAddonBigButton", "LeftButton")
+    end
+end
+
+function UI:ShowHotkey()
+    local b = self.panel.hotkeyButton
+    if b.listening then
+        b:SetText("|cffffd100Press a key...|r")
+    else
+        b:SetText(MyAuctionAddonDB.hotkey or "|cff888888none|r")
+    end
+end
+
+function UI:CreateHotkeySetting(below)
+    local p = self.panel
+    local label = Label(p, "Hotkey for the big button:")
+    label:SetPoint("BOTTOMLEFT", below, "TOPLEFT", 6, 10)
+
+    local b = Button(p, "", 100, 22)
+    b:SetPoint("LEFT", label, "RIGHT", 8, 0)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    p.hotkeyButton = b
+
+    -- Left-click: wait for a key. Right-click: remove the hotkey.
+    b:SetScript("OnClick", function(btn, mouse)
+        if mouse == "RightButton" then
+            MyAuctionAddonDB.hotkey = nil
+            btn.listening = false
+            btn:EnableKeyboard(false)
+            UI:ApplyHotkey()
+        else
+            btn.listening = true
+            btn:EnableKeyboard(true) -- catch the next key press
+        end
+        UI:ShowHotkey()
+    end)
+
+    b:SetScript("OnKeyDown", function(btn, key)
+        if not btn.listening then return end
+        if MODIFIER_KEYS[key] then return end -- wait for the real key (Shift etc. are added below)
+        if key ~= "ESCAPE" then -- Escape cancels without changing anything
+            local combo = (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "")
+                .. (IsShiftKeyDown() and "SHIFT-" or "") .. key
+            MyAuctionAddonDB.hotkey = combo
+        end
+        btn.listening = false
+        btn:EnableKeyboard(false)
+        UI:ApplyHotkey()
+        UI:ShowHotkey()
+    end)
+
+    b:SetScript("OnEnter", function(btn)
+        GameTooltip:SetOwner(btn, "ANCHOR_TOPLEFT")
+        GameTooltip:SetText("Hotkey for the big button")
+        GameTooltip:AddLine("Left-click, then press a key (Shift, Ctrl or Alt combinations work too). "
+            .. "Escape cancels. Right-click removes the hotkey.", 0.9, 0.9, 0.9, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Pressing the key does exactly what clicking the big button does: Search, "
+            .. "Buy or CONFIRM. One press = one action; nothing is bought without you pressing it.",
+            0.9, 0.9, 0.9, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Only active while the Quick Buy tab is open. Elsewhere the key keeps its "
+            .. "normal use. It doesn't work while you're typing in a box.", 0.6, 0.6, 0.6, true)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    -- The key is active only while the panel is open.
+    p:HookScript("OnShow", function() UI:ApplyHotkey() end)
+    p:HookScript("OnHide", function()
+        b.listening = false
+        b:EnableKeyboard(false)
+        UI:ShowHotkey()
+        UI:ApplyHotkey()
+    end)
+    self:ShowHotkey()
 end
 
 -- Diagnostics: where the panel and tabs are. Only shown with /maa debug on.

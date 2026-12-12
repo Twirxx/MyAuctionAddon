@@ -34,7 +34,7 @@ ns.Flow = Flow
 -- (While we wait for the Auction House, the button is disabled, so clicks then do nothing.)
 local BUY_TIMEOUT = 8
 local QUOTE_TIMEOUT = 3   -- seconds to wait for an automatic price check
-local MAX_RETRIES = 3     -- automatic re-searches after "price went up"
+local MAX_RETRIES = 5     -- automatic retries (smaller amount or new search) per Search click
 
 local function FastMode()
     return MyAuctionAddonDB.fastMode ~= false -- on unless switched off
@@ -65,17 +65,25 @@ end
 -------------------------------------------------------------------------------
 -- Building the plan from results + limits
 -------------------------------------------------------------------------------
-function Flow:RecomputePlan()
+-- capQuantity (optional): buy at most this many (used by TrySmaller after "price went up").
+function Flow:RecomputePlan(capQuantity)
     -- Only while not in the middle of buying.
     if self.state ~= "idle" and self.state ~= "ready" then return end
 
     local limits = SelectedLimits()
     self.plan = nil
-    local eligible, buyLimits = 0, limits
+    local eligible, buyLimits, reducedByRule = 0, limits, false
     if self.rows and limits then
         -- "Buy less when many are found": maybe a smaller max amount for this buy.
         eligible = ns.CountEligible(self.rows, limits)
         buyLimits = ns.ReducedLimits(limits, eligible, MyAuctionAddonDB.reduce)
+        reducedByRule = buyLimits ~= limits
+        if capQuantity and capQuantity < buyLimits.maxQuantity then
+            local capped = {}
+            for k, v in pairs(buyLimits) do capped[k] = v end
+            capped.maxQuantity = capQuantity
+            buyLimits = capped
+        end
         if self.kind == "commodity" then
             self.plan = ns.BuildCommodityPlan(self.rows, buyLimits)
         elseif self.kind == "item" then
@@ -95,7 +103,7 @@ function Flow:RecomputePlan()
         local how = plan.kind == "commodity" and "stackable"
             or ("%d auction(s), bought whole"):format(#plan.auctions)
         local amount = tostring(plan.quantity)
-        if buyLimits ~= limits then
+        if reducedByRule then
             local r = MyAuctionAddonDB.reduce
             amount = ("%d of %d (buying less: %d / %d%%)"):format(plan.quantity, eligible, r.threshold, r.percent)
         end
@@ -220,6 +228,38 @@ function Flow:RetryOrStop(reason)
     end
 end
 
+-- After "price went up" or "auctions gone": others bought some of the cheap units. Instead
+-- of searching again, work out how many they took (from the server's price) and ask the price
+-- for what's left at or under your max. No new search, so it's faster. In fast mode the price
+-- check starts by itself: your next click is CONFIRM, just for a smaller amount.
+-- quoteTotal: the server's (too high) price, or nil if it gave none (then: half the amount).
+function Flow:TrySmaller(reason, quoteTotal)
+    local plan, rows = self.plan, self.rows
+    if not (plan and plan.kind == "commodity" and rows) or (self.retries or 0) >= MAX_RETRIES then
+        return self:RetryOrStop(reason)
+    end
+    self.retries = (self.retries or 0) + 1
+
+    local oldQuantity = plan.quantity
+    local taken = quoteTotal and ns.EstimateTaken(rows, oldQuantity, quoteTotal) or 0
+    self:Done() -- cancels the pending price check
+    self.rows = ns.RemoveCheapest(rows, taken)
+    -- Always really smaller; if we couldn't tell how many were taken, try half.
+    self:RecomputePlan(taken > 0 and oldQuantity - 1 or math.floor(oldQuantity / 2))
+
+    if not self.plan then
+        -- Nothing at your price left in what we saw: search again for fresh listings.
+        self.retries = self.retries - 1
+        return self:RetryOrStop(reason)
+    end
+    local status = ("%s Trying %d instead (%d/%d)..."):format(reason, self.plan.quantity, self.retries, MAX_RETRIES)
+    if FastMode() and self.plan.kind == "commodity" then
+        self:RequestQuote(true)
+    end
+    self.status = status
+    if ns.UI then ns.UI:Refresh() end
+end
+
 function Flow:ClickBuy()
     local plan = self.plan
     if plan.kind == "commodity" then
@@ -308,8 +348,7 @@ ns:On("COMMODITY_PRICE_UPDATED", function(unitPrice, totalPrice)
     if totalPrice > allowed then
         ns.Debug(("Quote %d > allowed %d copper"):format(totalPrice, allowed))
         ns:Count("priceRose")
-        Flow:RetryOrStop(("Price went up by %s (someone was faster)."):format(
-            ns.FormatMoney(totalPrice - plan.searchCost)))
+        Flow:TrySmaller("Price went up (someone was faster).", totalPrice)
         return
     end
     local changed = Flow.state == "confirm" and totalPrice ~= plan.totalCost
@@ -325,7 +364,7 @@ end)
 ns:On("COMMODITY_PRICE_UNAVAILABLE", function()
     if Flow.state == "quoting" or Flow.state == "confirm" then
         ns:Count("gone")
-        Flow:RetryOrStop("Those auctions are gone (someone was faster).")
+        Flow:TrySmaller("Not enough left (someone was faster).")
     end
 end)
 

@@ -144,7 +144,11 @@ click(); fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
 click(); fire("COMMODITY_PRICE_UPDATED", 0, searchTotal + 1)
 check("price up -> cancelled", calls[#calls], "cancel")
 check("price up -> not logged", #log, 3)
-check("fast mode off -> no automatic re-search", Flow.state, "idle")
+-- others took 1 cheap unit (the +1 copper quote): offers the 24 still at or under the max
+check("fast mode off -> smaller amount on the Buy button", Flow.state, "ready")
+check("fast mode off -> 24 instead of 25", Flow.plan.quantity, 24)
+check("fast mode off -> no new search", calls[#calls], "cancel")
+Flow:Done()
 
 -- 6. Fast mode: price check starts by itself, straight from Search to CONFIRM -----
 MyAuctionAddonDB.fastMode = nil -- default = on
@@ -160,24 +164,31 @@ money = money - searchTotal
 fire("PLAYER_MONEY"); fire("COMMODITY_PURCHASE_SUCCEEDED")
 check("fast: logged", #log, 4)
 
--- 7. Fast mode: someone was faster -> searches again by itself, never buys alone ----
-local confirmsBefore = 0
-for _, c in ipairs(calls) do if c:find("^confirm") then confirmsBefore = confirmsBefore + 1 end end
+-- 7. Fast mode: someone was faster -> tries a smaller amount by itself, never buys alone ----
+local function countCalls(pattern)
+    local n = 0
+    for _, c in ipairs(calls) do if c:find(pattern) then n = n + 1 end end
+    return n
+end
+local confirmsBefore = countCalls("^confirm")
 click()
 fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
-local searches = 0
-for _, c in ipairs(calls) do if c == "search" then searches = searches + 1 end end
-fire("COMMODITY_PRICE_UPDATED", 0, searchTotal + 100)  -- price went up
-local searchesAfter = 0
-for _, c in ipairs(calls) do if c == "search" then searchesAfter = searchesAfter + 1 end end
-check("fast: re-searched by itself", searchesAfter, searches + 1)
-check("fast: searching again", Flow.state, "searching")
--- keeps losing the race: stops after MAX_RETRIES (3)
-for _ = 1, 3 do
-    fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
-    fire("COMMODITY_PRICE_UPDATED", 0, searchTotal + 100)
+local searches = countCalls("^search$")
+-- Others bought the 5 cheapest (1g 20s): the 25 would now need 5 units at 2g.
+fire("COMMODITY_PRICE_UPDATED", 0, 20 * (1 * g + 60 * s) + 5 * 2 * g)
+check("fast: smaller amount asked by itself", calls[#calls], "start 20")
+check("fast: no new search for that", countCalls("^search$"), searches)
+check("fast: checking the smaller amount", Flow.state, "quoting")
+fire("COMMODITY_PRICE_UPDATED", 0, 20 * (1 * g + 60 * s))
+check("fast: smaller amount -> CONFIRM", Flow.state, "confirm")
+Flow:Cancel()
+-- Keeps losing the race (a price far too high every time): stops after MAX_RETRIES (5).
+click()
+for _ = 1, 20 do
+    if Flow.state == "searching" then fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
+    elseif Flow.state == "quoting" then fire("COMMODITY_PRICE_UPDATED", 0, 10 ^ 9) end
 end
-check("fast: gives up after 3 retries", Flow.state, "idle")
+check("fast: gives up after the retries", Flow.state, "idle")
 local confirmsAfter = 0
 for _, c in ipairs(calls) do if c:find("^confirm") then confirmsAfter = confirmsAfter + 1 end end
 check("fast: never confirmed without a click", confirmsAfter, confirmsBefore)
@@ -228,11 +239,12 @@ check("update during CONFIRM within limits -> still CONFIRM", Flow.state, "confi
 check("update during CONFIRM -> new price", Flow.plan.totalCost, allowed10)
 check("no price-up counted", ns.Stats.priceRose, 0)
 fire("COMMODITY_PRICE_UPDATED", 0, allowed10 + 1)          -- one unit would be above 1g 60s
-check("update during CONFIRM above limits -> searching again", Flow.state, "searching")
+check("update during CONFIRM above limits -> smaller amount", calls[#calls], "start 9")
 check("price-up counted", ns.Stats.priceRose, 1)
+Flow:Cancel()
 
 -- 10. "Purchase failed" after CONFIRM -> searches and checks the price again by itself ---
-fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
+click(); fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
 fire("COMMODITY_PRICE_UPDATED", 0, cheap10)
 click()                                                    -- CONFIRM (your click)
 check("buying", Flow.state, "buying")

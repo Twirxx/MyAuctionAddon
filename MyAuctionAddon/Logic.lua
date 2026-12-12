@@ -117,6 +117,52 @@ function ns.CommodityAllowedTotal(rows, limits, quantity)
 end
 
 --[[
+  "Price went up": how many of the cheapest units did others buy in the meantime?
+
+  Others always get the cheapest units first. If they bought k units, the server's price for
+  our amount is the price of the units k+1 .. k+quantity of the list we searched. We look
+  for the smallest k whose units cost at least the server's price.
+  If even the end of the list isn't enough, everything we saw is gone: returns the total.
+
+  rows: search rows, cheapest first. Returns k (a number of units).
+]]
+function ns.EstimateTaken(rows, quantity, quoteTotal)
+    -- All units as one flat list of prices, cheapest first.
+    local units = {}
+    for _, row in ipairs(rows) do
+        for _ = 1, row.quantity do units[#units + 1] = row.unitPrice end
+    end
+    if quantity > #units then return #units end
+
+    -- Cost of the window "units k+1 .. k+quantity", moved up one unit at a time.
+    local window = 0
+    for i = 1, quantity do window = window + units[i] end
+    for k = 0, #units - quantity do
+        if window >= quoteTotal then return k end
+        if k + quantity + 1 <= #units then
+            window = window - units[k + 1] + units[k + quantity + 1]
+        end
+    end
+    return #units
+end
+
+-- A copy of the rows without the `k` cheapest units (what's left after others bought them).
+function ns.RemoveCheapest(rows, k)
+    local left = {}
+    for _, row in ipairs(rows) do
+        local remove = math.min(k, row.quantity)
+        k = k - remove
+        if row.quantity > remove then
+            local copy = {}
+            for key, v in pairs(row) do copy[key] = v end
+            copy.quantity = row.quantity - remove
+            table.insert(left, copy)
+        end
+    end
+    return left
+end
+
+--[[
   Normal items (gear etc.): each auction is bought whole, by its auctionID.
   An auction may be a stack, so we compare the price per item.
 

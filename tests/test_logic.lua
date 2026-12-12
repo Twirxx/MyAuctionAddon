@@ -195,6 +195,52 @@ do
     check("never refuses a fill that is within limits", wronglyRefused, 0)
 end
 
+-- "Price went up": how many did others take (EstimateTaken, RemoveCheapest) ---------
+do
+    local rows = { { unitPrice = 100, quantity = 5 }, { unitPrice = 160, quantity = 20 },
+                   { unitPrice = 200, quantity = 100 } }
+    local q = 25
+    local search = 5 * 100 + 20 * 160
+    check("estimate: price unchanged -> none taken", ns.EstimateTaken(rows, q, search), 0)
+    check("estimate: 3 taken", ns.EstimateTaken(rows, q, 2 * 100 + 20 * 160 + 3 * 200), 3)
+    check("estimate: between levels -> rounds up", ns.EstimateTaken(rows, q, search + 1), 1)
+    check("estimate: beyond the list -> all", ns.EstimateTaken(rows, q, 10 ^ 9), 125)
+    local left = ns.RemoveCheapest(rows, 7)
+    check("remove 7: first row gone", #left, 2)
+    check("remove 7: 18 left at 160", left[1].quantity, 18)
+    check("remove 7: original untouched", rows[2].quantity, 20)
+
+    -- Random markets: others take the k cheapest; we estimate k from the server price and plan
+    -- again on what's left. The new plan must never include a unit above the max, and its
+    -- price must be exactly what the server would charge (if our estimate of k is right or high).
+    local bad = 0
+    for _ = 1, 3000 do
+        local book, price = {}, math.random(1, 100)
+        for _ = 1, math.random(1, 6) do
+            price = price + math.random(1, 100)
+            table.insert(book, { unitPrice = price, quantity = math.random(1, 30) })
+        end
+        local l = limits(math.random(1, price + 50), math.random(1, 60))
+        local plan = ns.BuildCommodityPlan(book, l)
+        if plan then
+            local total = 0
+            for _, r in ipairs(book) do total = total + r.quantity end
+            local realTaken = math.random(0, total - plan.quantity)
+            -- the server's price for our amount after others took realTaken
+            local after = ns.RemoveCheapest(book, realTaken)
+            local quote = ns.BuildCommodityPlan(after, limits(10 ^ 9, plan.quantity)).totalCost
+            local k = ns.EstimateTaken(book, plan.quantity, quote)
+            if k < realTaken and quote > ns.BuildCommodityPlan(ns.RemoveCheapest(book, k),
+                    limits(10 ^ 9, plan.quantity)).totalCost then
+                bad = bad + 1 -- underestimated so much that the new price check would fail again
+            end
+            local newPlan = ns.BuildCommodityPlan(ns.RemoveCheapest(book, k), l)
+            if newPlan and newPlan.highestUnitPrice > l.maxUnitPrice then bad = bad + 1 end
+        end
+    end
+    check("estimate: never plans a unit above max, never underestimates", bad, 0)
+end
+
 -- Normal items (whole auctions) -----------------------------------------------
 local auctions = {
     { auctionID = 1, buyout = 30 * g, quantity = 1, unitPrice = 30 * g },
