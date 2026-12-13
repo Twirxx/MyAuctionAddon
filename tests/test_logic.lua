@@ -20,9 +20,9 @@ time = os.time -- WoW has time() as a global; plain Lua keeps it in os
 
 -- Load the addon files the way WoW does: (addonName, sharedTable) -----------
 local ns = {}
-local folder = (arg[0]:match("^(.*)[/\\]tests[/\\]") or ".") .. "/MyAuctionAddon/"
+local folder = (arg[0]:match("^(.*)[/\\]tests[/\\]") or ".") .. "/TurboAuction/"
 for _, file in ipairs({ "Core.lua", "Logic.lua" }) do
-    assert(loadfile(folder .. file))("MyAuctionAddon", ns)
+    assert(loadfile(folder .. file))("TurboAuction", ns)
 end
 
 -- Tiny test helpers ----------------------------------------------------------
@@ -273,15 +273,15 @@ check("items: too expensive -> nothing", ns.BuildItemPlan(auctions, limits(5 * g
 
 -- Purchase log ----------------------------------------------------------------
 function GetItemInfo(itemID) return "Test Item " .. itemID end
-MyAuctionAddonDB = { items = {}, log = {} }
+TurboAuctionDB = { items = {}, log = {} }
 
 for i = 1, 13 do
     ns:AddLogEntry({ itemID = 100 + i, quantity = i, searchCost = i * g, acceptedCost = i * g })
 end
-check("log keeps only the last 10", #MyAuctionAddonDB.log, 10)
-check("log newest first", MyAuctionAddonDB.log[1].itemID, 113)
-check("log oldest kept", MyAuctionAddonDB.log[10].itemID, 104)
-check("log stores name", MyAuctionAddonDB.log[1].name, "Test Item 113")
+check("log keeps only the last 10", #TurboAuctionDB.log, 10)
+check("log newest first", TurboAuctionDB.log[1].itemID, 113)
+check("log oldest kept", TurboAuctionDB.log[10].itemID, 104)
+check("log stores name", TurboAuctionDB.log[1].name, "Test Item 113")
 
 local e = { quantity = 25, searchCost = 40 * g, acceptedCost = 38 * g, paidCost = 38 * g }
 check("average accepted: 25 for 38g = 1g 52s", ns.AveragePrice(e, "acceptedCost"), 1 * g + 52 * s)
@@ -292,21 +292,21 @@ check("old log entries (totalCost) still work", ns.AveragePrice({ quantity = 4, 
 check("average rounds to nearest copper", ns.AveragePrice({ quantity = 3, acceptedCost = 10 }, "acceptedCost"), 3)
 
 -- Recently searched list ------------------------------------------------------
-MyAuctionAddonDB.recent = {}
+TurboAuctionDB.recent = {}
 local function key(id, level) return { itemID = id, itemLevel = level or 0, itemSuffix = 0, battlePetSpeciesID = 0 } end
 ns:AddRecent(key(1)); ns:AddRecent(key(2)); ns:AddRecent(key(3))
-check("recent newest first", MyAuctionAddonDB.recent[1].itemID, 3)
+check("recent newest first", TurboAuctionDB.recent[1].itemID, 3)
 ns:AddRecent(key(1))
-check("recent duplicate moves to front", MyAuctionAddonDB.recent[1].itemID, 1)
-check("recent no duplicate kept", #MyAuctionAddonDB.recent, 3)
+check("recent duplicate moves to front", TurboAuctionDB.recent[1].itemID, 1)
+check("recent no duplicate kept", #TurboAuctionDB.recent, 3)
 ns:AddRecent(key(1, 200))
-check("recent other item level = other entry", #MyAuctionAddonDB.recent, 4)
+check("recent other item level = other entry", #TurboAuctionDB.recent, 4)
 for id = 10, 30 do ns:AddRecent(key(id)) end
-check("recent capped at 10", #MyAuctionAddonDB.recent, 10)
-check("recent cap keeps newest", MyAuctionAddonDB.recent[1].itemID, 30)
-check("recent cap drops oldest", MyAuctionAddonDB.recent[10].itemID, 21)
+check("recent capped at 10", #TurboAuctionDB.recent, 10)
+check("recent cap keeps newest", TurboAuctionDB.recent[1].itemID, 30)
+check("recent cap drops oldest", TurboAuctionDB.recent[10].itemID, 21)
 ns:RemoveRecent(key(30))
-check("recent remove", MyAuctionAddonDB.recent[1].itemID, 29)
+check("recent remove", TurboAuctionDB.recent[1].itemID, 29)
 
 -- Result ----------------------------------------------------------------------
 print(("%d passed, %d failed"):format(passed, failed))

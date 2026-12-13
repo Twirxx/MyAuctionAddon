@@ -57,11 +57,11 @@ local function fire(event, ...) onEvent(nil, event, ...) end
 
 -- Load the addon ---------------------------------------------------------------
 local ns = {}
-local folder = (arg[0]:match("^(.*)[/\\]tests[/\\]") or ".") .. "/MyAuctionAddon/"
+local folder = (arg[0]:match("^(.*)[/\\]tests[/\\]") or ".") .. "/TurboAuction/"
 for _, file in ipairs({ "Core.lua", "Logic.lua", "Search.lua", "Purchase.lua" }) do
-    assert(loadfile(folder .. file))("MyAuctionAddon", ns)
+    assert(loadfile(folder .. file))("TurboAuction", ns)
 end
-fire("ADDON_LOADED", "MyAuctionAddon")
+fire("ADDON_LOADED", "TurboAuction")
 
 local passed, failed = 0, 0
 local function check(name, got, expected)
@@ -72,7 +72,7 @@ local function check(name, got, expected)
 end
 
 local g, s = 10000, 100
-MyAuctionAddonCharDB.selected = { itemID = ITEM }
+TurboAuctionCharDB.selected = { itemID = ITEM }
 local limits = ns:GetLimits(ITEM)
 limits.maxUnitPrice, limits.maxQuantity, limits.maxTotalPrice = 1 * g + 60 * s, 40, 0
 
@@ -80,7 +80,7 @@ local Flow = ns.Flow
 local function click() wait(1); Flow:Click() end
 
 -- Scenarios 1-5 test the step-by-step flow (fast mode off); fast mode is tested afterwards.
-MyAuctionAddonDB.fastMode = false
+TurboAuctionDB.fastMode = false
 
 -- 1. Normal purchase: success message arrives, gold goes down -----------------
 listings = { { 1 * g + 20 * s, 5 }, { 1 * g + 60 * s, 20 }, { 2 * g, 100 } }
@@ -103,7 +103,7 @@ fire("PLAYER_MONEY")
 fire("COMMODITY_PURCHASE_SUCCEEDED")
 check("back to search", Flow.state, "idle")
 
-local log = MyAuctionAddonDB.log
+local log = TurboAuctionDB.log
 check("1 entry in log", #log, 1)
 check("log: quantity", log[1].quantity, 25)
 check("log: search price", log[1].searchCost, searchTotal)
@@ -151,7 +151,7 @@ check("fast mode off -> no new search", calls[#calls], "cancel")
 Flow:Done()
 
 -- 6. Fast mode: price check starts by itself, straight from Search to CONFIRM -----
-MyAuctionAddonDB.fastMode = nil -- default = on
+TurboAuctionDB.fastMode = nil -- default = on
 click()                                    -- Search (your click)
 fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
 check("fast: price check started by itself", calls[#calls], "start 25")
@@ -209,22 +209,22 @@ Flow:Cancel()
 click()                                    -- Search
 fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
 wait(4); runTimers()                       -- failure 1 (the success above reset the count)
-check("fast: still on after one failure", MyAuctionAddonDB.fastMode, nil)
+check("fast: still on after one failure", TurboAuctionDB.fastMode, nil)
 Flow:Done()                                -- back to Search without buying
 click()                                    -- Search
 fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
 wait(4); runTimers()                       -- failure 2
-check("fast: off after two failures in a row", MyAuctionAddonDB.fastMode, false)
+check("fast: off after two failures in a row", TurboAuctionDB.fastMode, false)
 check("fast: falls back to Buy button", Flow.state, "ready")
 
 -- 9. Price rose but every unit is still under the max -> still offered -------------
-MyAuctionAddonDB.fastMode = nil
+TurboAuctionDB.fastMode = nil
 Flow.autoQuoteFailures = 0
 Flow:Done()
 local boughtBefore = ns.Stats.bought
 fire("AUCTION_HOUSE_SHOW")
 check("counter kept when the AH opens", ns.Stats.bought, boughtBefore)
-check("counter is the saved table", ns.Stats, MyAuctionAddonDB.stats)
+check("counter is the saved table", ns.Stats, TurboAuctionDB.stats)
 ns:ResetStats()                            -- the Reset button
 check("Reset clears the counter", ns.Stats.bought, 0)
 limits.maxQuantity = 10                    -- 25 listed at or under 1g 60s, we want 10
@@ -264,7 +264,7 @@ check("bought -> back to Search", Flow.state, "idle")
 
 -- 11. "Buy less when many are found": 25 under the price, setting 10 / 50% -> buy 12 ----
 limits.maxQuantity = 40
-MyAuctionAddonDB.reduce = { enabled = true, threshold = 10, percent = 50 }
+TurboAuctionDB.reduce = { enabled = true, threshold = 10, percent = 50 }
 click(); fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
 check("buy less: price check for 12 of 25", calls[#calls], "start 12")
 -- cheapest 12 = 5 @ 1g20 + 7 @ 1g60. Others buy 10 cheap ones: the 12 now all cost 1g60,
@@ -272,7 +272,7 @@ check("buy less: price check for 12 of 25", calls[#calls], "start 12")
 fire("COMMODITY_PRICE_UPDATED", 0, 12 * (1 * g + 60 * s))
 check("buy less: rise inside the cushion -> CONFIRM", Flow.state, "confirm")
 Flow:Cancel()
-MyAuctionAddonDB.reduce.enabled = false
+TurboAuctionDB.reduce.enabled = false
 click(); fire("COMMODITY_SEARCH_RESULTS_UPDATED", ITEM)
 check("buy less off: all 25", calls[#calls], "start 25")
 Flow:Cancel()

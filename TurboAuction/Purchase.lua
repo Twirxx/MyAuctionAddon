@@ -11,7 +11,7 @@
     confirm    -> "CONFIRM 37 for 45g"     click: actually buy
     buying     -> "Buying..."              (disabled, waiting for the result)
 
-  Fast mode (on by default, /maa fast toggles it), for stackable goods:
+  Fast mode (on by default, /ta fast toggles it), for stackable goods:
     - the exact price is requested automatically as soon as the search finds something,
       so you go straight from Search to CONFIRM (one click less)
     - if someone else was faster and the price went up, it searches again by itself
@@ -37,7 +37,7 @@ local QUOTE_TIMEOUT = 3   -- seconds to wait for an automatic price check
 local MAX_RETRIES = 5     -- automatic retries (smaller amount or new search) per Search click
 
 local function FastMode()
-    return MyAuctionAddonDB.fastMode ~= false -- on unless switched off
+    return TurboAuctionDB.fastMode ~= false -- on unless switched off
 end
 
 -- Counts state changes. A timeout remembers the number it started with, so it can tell
@@ -52,13 +52,13 @@ local function SetState(state, status)
 end
 
 local function SelectedItemKey()
-    local sel = MyAuctionAddonCharDB and MyAuctionAddonCharDB.selected
+    local sel = TurboAuctionCharDB and TurboAuctionCharDB.selected
     if not sel then return nil end
     return C_AuctionHouse.MakeItemKey(sel.itemID, sel.itemLevel or 0, sel.itemSuffix or 0, sel.battlePetSpeciesID or 0)
 end
 
 local function SelectedLimits()
-    local sel = MyAuctionAddonCharDB.selected
+    local sel = TurboAuctionCharDB.selected
     return sel and ns:GetLimits(sel.itemID)
 end
 
@@ -76,7 +76,7 @@ function Flow:RecomputePlan(capQuantity)
     if self.rows and limits then
         -- "Buy less when many are found": maybe a smaller max amount for this buy.
         eligible = ns.CountEligible(self.rows, limits)
-        buyLimits = ns.ReducedLimits(limits, eligible, MyAuctionAddonDB.reduce)
+        buyLimits = ns.ReducedLimits(limits, eligible, TurboAuctionDB.reduce)
         reducedByRule = buyLimits ~= limits
         if capQuantity and capQuantity < buyLimits.maxQuantity then
             local capped = {}
@@ -104,7 +104,7 @@ function Flow:RecomputePlan(capQuantity)
             or ("%d auction(s), bought whole"):format(#plan.auctions)
         local amount = tostring(plan.quantity)
         if reducedByRule then
-            local r = MyAuctionAddonDB.reduce
+            local r = TurboAuctionDB.reduce
             amount = ("%d of %d (buying less: %d / %d%%)"):format(plan.quantity, eligible, r.threshold, r.percent)
         end
         SetState("ready", ("%s item(s) at or under your price, highest %s each (%s)."):format(
@@ -180,7 +180,7 @@ end
 -- Ask the server for the exact total. The answer arrives as COMMODITY_PRICE_UPDATED.
 -- auto = true when fast mode asks by itself (not from your click).
 function Flow:RequestQuote(auto)
-    local plan, sel = self.plan, MyAuctionAddonCharDB.selected
+    local plan, sel = self.plan, TurboAuctionCharDB.selected
     C_AuctionHouse.StartCommoditiesPurchase(sel.itemID, plan.quantity)
     SetState("quoting", "Checking the current price...")
 
@@ -201,15 +201,15 @@ function Flow:AutoQuoteFailed()
     ns:Count("noAnswer")
     self.autoQuoteFailures = (self.autoQuoteFailures or 0) + 1
     if self.autoQuoteFailures >= 2 then
-        MyAuctionAddonDB.fastMode = false
-        ns.Print("The automatic price check doesn't work here, so fast mode is now off. (/maa fast turns it back on)")
+        TurboAuctionDB.fastMode = false
+        ns.Print("The automatic price check doesn't work here, so fast mode is now off. (/ta fast turns it back on)")
     end
     SetState("ready", "Price check didn't answer. Click Buy.")
 end
 
 -- If the game blocks the automatic price check, turn fast mode off straight away.
 ns:On("ADDON_ACTION_BLOCKED", function(addon, func)
-    if addon == "MyAuctionAddon" and tostring(func):find("StartCommoditiesPurchase") then
+    if addon == "TurboAuction" and tostring(func):find("StartCommoditiesPurchase") then
         Flow.autoQuoteFailures = 1
         if Flow.state == "quoting" then Flow:AutoQuoteFailed() end
     end
@@ -271,7 +271,7 @@ function Flow:ClickBuy()
 end
 
 function Flow:ClickConfirm()
-    local plan, sel = self.plan, MyAuctionAddonCharDB.selected
+    local plan, sel = self.plan, TurboAuctionCharDB.selected
     -- Note your gold right before buying, to work out later what was actually paid.
     self.moneyBefore = GetMoney()
     self.pendingEntry = nil
@@ -391,7 +391,7 @@ function Flow:LogPurchase()
     if not p then return end
     self.purchase = nil
     local entry = ns:AddLogEntry({
-        itemID = MyAuctionAddonCharDB.selected.itemID,
+        itemID = TurboAuctionCharDB.selected.itemID,
         quantity = p.quantity,
         searchCost = p.searchCost,
         acceptedCost = p.acceptedCost,
@@ -490,7 +490,7 @@ ns:On("AUCTION_HOUSE_CLOSED", function()
     Flow:Reset()
 end)
 
--- With /maa debug on, print every purchase-related message the game sends, so we can see
+-- With /ta debug on, print every purchase-related message the game sends, so we can see
 -- which ones WoW: Forever actually uses.
 for _, event in ipairs({
     "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE", "COMMODITY_PURCHASE_SUCCEEDED",

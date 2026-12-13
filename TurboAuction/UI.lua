@@ -68,7 +68,7 @@ end
 -------------------------------------------------------------------------------
 -- sel = { itemID, itemLevel, itemSuffix, battlePetSpeciesID } (the parts of an AH "itemKey")
 function UI:SelectItem(sel)
-    MyAuctionAddonCharDB.selected = sel
+    TurboAuctionCharDB.selected = sel
     ns.Flow:Reset("Item selected. Set your limits, then press Search.")
     self:ShowSelectedItem()
     self:LoadLimits()
@@ -94,7 +94,7 @@ end
 
 -- Shows icon and name. Item names may not be loaded yet; then we wait for them.
 function UI:ShowSelectedItem()
-    local sel = MyAuctionAddonCharDB.selected
+    local sel = TurboAuctionCharDB.selected
     local p = self.panel
     if not sel then
         p.itemIcon:SetTexture(nil)
@@ -128,7 +128,7 @@ end
 -------------------------------------------------------------------------------
 function UI:LoadLimits()
     local p = self.panel
-    local sel = MyAuctionAddonCharDB.selected
+    local sel = TurboAuctionCharDB.selected
     local enabled = sel ~= nil
     for _, box in ipairs({ p.unitBox, p.qtyBox, p.totalBox }) do
         box:SetEnabled(enabled)
@@ -145,7 +145,7 @@ end
 -- Reads the three boxes, saves valid values, and puts back the old value for invalid input.
 function UI:SaveLimits()
     local p = self.panel
-    local sel = MyAuctionAddonCharDB.selected
+    local sel = TurboAuctionCharDB.selected
     if not sel then return end
     local limits = ns:GetLimits(sel.itemID)
 
@@ -190,7 +190,7 @@ function UI:ShowRecent()
     local p = self.panel
     if not p then return end
     local results = {}
-    for _, key in ipairs(MyAuctionAddonDB.recent or {}) do
+    for _, key in ipairs(TurboAuctionDB.recent or {}) do
         table.insert(results, { itemKey = key })
     end
     p.browseMode = "recent"
@@ -265,7 +265,7 @@ end)
 function UI:ShowResults()
     local p = self.panel
     local rows = ns.Flow.rows or {}
-    local sel = MyAuctionAddonCharDB.selected
+    local sel = TurboAuctionCharDB.selected
     local maxUnit = sel and ns:GetLimits(sel.itemID).maxUnitPrice or 0
 
     -- Show cheapest first.
@@ -299,7 +299,7 @@ end
 function UI:ShowLog()
     local p = self.panel
     if not p then return end
-    local log = MyAuctionAddonDB.log
+    local log = TurboAuctionDB.log
     for i, row in ipairs(p.logRows) do
         local e = log[i]
         row.entry = e
@@ -345,7 +345,7 @@ function UI:Refresh()
 
     if state == "idle" then
         b:SetText("Search")
-        b:SetEnabled(MyAuctionAddonCharDB.selected ~= nil)
+        b:SetEnabled(TurboAuctionCharDB.selected ~= nil)
     elseif state == "searching" then
         b:SetText("Searching...")
         b:Disable()
@@ -382,7 +382,7 @@ end
 -- Building the panel
 -------------------------------------------------------------------------------
 function UI:CreatePanel()
-    local p = CreateFrame("Frame", "MyAuctionAddonPanel", AuctionHouseFrame)
+    local p = CreateFrame("Frame", "TurboAuctionPanel", AuctionHouseFrame)
     self.panel = p
     -- Cover Blizzard's content area (below the title and tabs area, above the bottom tabs).
     p:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPLEFT", 6, -26)
@@ -413,7 +413,7 @@ function UI:CreatePanel()
     itemButton:SetScript("OnReceiveDrag", TakeCursorItem)
     itemButton:SetScript("OnClick", TakeCursorItem)
     itemButton:SetScript("OnEnter", function(btn)
-        local sel = MyAuctionAddonCharDB.selected
+        local sel = TurboAuctionCharDB.selected
         GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
         if sel then
             GameTooltip:SetItemByID(sel.itemID)
@@ -629,7 +629,7 @@ function UI:CreatePanel()
     ---------------------------------------------------------------- the click spot
     -- One big button. It never moves; only its text and action change.
     -- It has a global name so the hotkey can press it (key bindings find buttons by name).
-    local big = CreateFrame("Button", "MyAuctionAddonBigButton", p, "UIPanelButtonTemplate")
+    local big = CreateFrame("Button", "TurboAuctionBigButton", p, "UIPanelButtonTemplate")
     big:SetSize(240, 48)
     big:SetText("Search")
     big:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -20, BIG_BUTTON_BOTTOM)
@@ -691,7 +691,7 @@ end
 local function BlizzardTabs()
     local tabs = {}
     for _, tab in ipairs(AuctionHouseFrame.Tabs or {}) do
-        if tab ~= UI.tab and tab:GetName() ~= "MyAuctionAddonTab" then
+        if tab ~= UI.tab and tab:GetName() ~= "TurboAuctionTab" then
             table.insert(tabs, tab)
         end
     end
@@ -783,11 +783,11 @@ function UI:ShowStatsTooltip(owner)
 end
 
 -------------------------------------------------------------------------------
--- "Buy less when many are found" (setting stored in MyAuctionAddonDB.reduce, logic in
+-- "Buy less when many are found" (setting stored in TurboAuctionDB.reduce, logic in
 -- Logic.lua ReducedLimits). Sits in the left column, just above the counter line.
 -------------------------------------------------------------------------------
 local function ShowReduceTooltip(owner)
-    local r = MyAuctionAddonDB.reduce
+    local r = TurboAuctionDB.reduce
     GameTooltip:SetOwner(owner, "ANCHOR_TOPLEFT")
     GameTooltip:SetText("Buy less when many are found")
     GameTooltip:AddLine("Why buys fail:", 1, 0.82, 0)
@@ -815,7 +815,7 @@ local function WithReduceTooltip(frame)
 end
 
 function UI:LoadReduce()
-    local p, r = self.panel, MyAuctionAddonDB.reduce
+    local p, r = self.panel, TurboAuctionDB.reduce
     p.reduceCheck:SetChecked(r.enabled)
     p.thresholdBox:SetText(tostring(r.threshold))
     p.percentBox:SetText(tostring(r.percent))
@@ -823,7 +823,7 @@ end
 
 -- Saves valid values; invalid input is replaced by the old value.
 function UI:SaveReduce()
-    local p, r = self.panel, MyAuctionAddonDB.reduce
+    local p, r = self.panel, TurboAuctionDB.reduce
     r.enabled = p.reduceCheck:GetChecked() and true or false
     local threshold = tonumber(p.thresholdBox:GetText())
     if threshold and threshold >= 0 then r.threshold = math.floor(threshold) end
@@ -892,10 +892,10 @@ function UI:ApplyHotkey()
     if not p or not SetOverrideBindingClick then return end
     if InCombatLockdown and InCombatLockdown() then return end -- key bindings can't change in combat
     ClearOverrideBindings(p)
-    local key = MyAuctionAddonDB.hotkey
+    local key = TurboAuctionDB.hotkey
     if key and p:IsVisible() then -- (IsVisible: also false when the whole AH window closes)
         -- "true" = takes priority over your normal key bindings while the tab is open.
-        SetOverrideBindingClick(p, true, key, "MyAuctionAddonBigButton", "LeftButton")
+        SetOverrideBindingClick(p, true, key, "TurboAuctionBigButton", "LeftButton")
     end
 end
 
@@ -904,7 +904,7 @@ function UI:ShowHotkey()
     if b.listening then
         b:SetText("|cffffd100Press a key...|r")
     else
-        b:SetText(MyAuctionAddonDB.hotkey or "|cff888888none|r")
+        b:SetText(TurboAuctionDB.hotkey or "|cff888888none|r")
     end
 end
 
@@ -921,7 +921,7 @@ function UI:CreateHotkeySetting(below)
     -- Left-click: wait for a key. Right-click: remove the hotkey.
     b:SetScript("OnClick", function(btn, mouse)
         if mouse == "RightButton" then
-            MyAuctionAddonDB.hotkey = nil
+            TurboAuctionDB.hotkey = nil
             btn.listening = false
             btn:EnableKeyboard(false)
             UI:ApplyHotkey()
@@ -938,7 +938,7 @@ function UI:CreateHotkeySetting(below)
         if key ~= "ESCAPE" then -- Escape cancels without changing anything
             local combo = (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "")
                 .. (IsShiftKeyDown() and "SHIFT-" or "") .. key
-            MyAuctionAddonDB.hotkey = combo
+            TurboAuctionDB.hotkey = combo
         end
         btn.listening = false
         btn:EnableKeyboard(false)
@@ -973,7 +973,7 @@ function UI:CreateHotkeySetting(below)
     self:ShowHotkey()
 end
 
--- Diagnostics: where the panel and tabs are. Only shown with /maa debug on.
+-- Diagnostics: where the panel and tabs are. Only shown with /ta debug on.
 local hookedTabs = {} -- other tabs that already close our panel (see UI:HookOtherTabs)
 local numHooked = 0
 
@@ -1067,7 +1067,7 @@ function UI:CreateTab()
     local tabs = BlizzardTabs()
     local lastTab = tabs[#tabs]
 
-    local tab = CreateFrame("Button", "MyAuctionAddonTab", AuctionHouseFrame, FindTabTemplate())
+    local tab = CreateFrame("Button", "TurboAuctionTab", AuctionHouseFrame, FindTabTemplate())
     tab:SetText("Quick Buy")
     if lastTab then
         tab:SetPoint("LEFT", lastTab, "RIGHT", 3, 0)
@@ -1101,7 +1101,7 @@ local function TrySetup()
         return
     end
     if not AuctionHouseFrame or not C_AuctionHouse then
-        ns.Print("|cffff3333This client doesn't have the modern Auction House window.|r Type /maa api and tell me the output.")
+        ns.Print("|cffff3333This client doesn't have the modern Auction House window.|r Type /ta api and tell me the output.")
         return
     end
     UI:CreatePanel()

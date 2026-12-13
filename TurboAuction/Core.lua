@@ -2,7 +2,7 @@
   Core.lua: the foundation every other file builds on.
 
   Every .lua file in an addon receives two values through "...":
-    1. the addon's folder name ("MyAuctionAddon")
+    1. the addon's folder name ("TurboAuction")
     2. a private table shared by all files of this addon (we call it "ns", short for namespace)
   Putting our functions on "ns" (instead of global variables) keeps them from clashing with other addons.
 ]]
@@ -39,12 +39,12 @@ end)
 -- Chat output
 -------------------------------------------------------------------------------
 function ns.Print(msg)
-    print("|cff33ccffMyAuctionAddon:|r " .. tostring(msg))
+    print("|cff33ccffTurboAuction:|r " .. tostring(msg))
 end
 
 function ns.Debug(msg)
-    if MyAuctionAddonDB and MyAuctionAddonDB.debug then
-        print("|cff888888MAA debug:|r " .. tostring(msg))
+    if TurboAuctionDB and TurboAuctionDB.debug then
+        print("|cff888888TA debug:|r " .. tostring(msg))
     end
 end
 
@@ -98,8 +98,8 @@ end
 
 -------------------------------------------------------------------------------
 -- Saved settings
--- MyAuctionAddonDB (whole account): limits per item, keyed by itemID.
--- MyAuctionAddonCharDB (this character): which item is currently selected.
+-- TurboAuctionDB (whole account): limits per item, keyed by itemID.
+-- TurboAuctionCharDB (this character): which item is currently selected.
 -- WoW writes these to disk on logout / /reload; they exist after ADDON_LOADED.
 -------------------------------------------------------------------------------
 local DEFAULT_LIMITS = {
@@ -109,7 +109,7 @@ local DEFAULT_LIMITS = {
 }
 
 function ns:GetLimits(itemID)
-    local items = MyAuctionAddonDB.items
+    local items = TurboAuctionDB.items
     if not items[itemID] then
         items[itemID] = CopyTable(DEFAULT_LIMITS)
     end
@@ -134,9 +134,9 @@ function ns:AddLogEntry(entry)
     local name = ((C_Item and C_Item.GetItemInfo) or GetItemInfo)(entry.itemID)
     entry.time = time()
     entry.name = name or ("item " .. entry.itemID)
-    table.insert(MyAuctionAddonDB.log, 1, entry)
-    while #MyAuctionAddonDB.log > ns.LOG_SIZE do
-        table.remove(MyAuctionAddonDB.log)
+    table.insert(TurboAuctionDB.log, 1, entry)
+    while #TurboAuctionDB.log > ns.LOG_SIZE do
+        table.remove(TurboAuctionDB.log)
     end
     if ns.UI then ns.UI:ShowLog() end
     return entry
@@ -154,7 +154,7 @@ function ns.AveragePrice(entry, field)
 end
 
 -------------------------------------------------------------------------------
--- Outcome counter: how did each buy attempt end? Saved (MyAuctionAddonDB.stats) until
+-- Outcome counter: how did each buy attempt end? Saved (TurboAuctionDB.stats) until
 -- you press its Reset button.
 -------------------------------------------------------------------------------
 ns.STAT_KEYS = { "bought", "failed", "priceRose", "gone", "noAnswer" }
@@ -193,7 +193,7 @@ end
 local DEFAULT_REDUCE = { enabled = false, threshold = 10, percent = 50 }
 
 -------------------------------------------------------------------------------
--- Recently searched items (MyAuctionAddonDB.recent), newest first. Shown in the item
+-- Recently searched items (TurboAuctionDB.recent), newest first. Shown in the item
 -- chooser when the AH opens. An item is added when you press the big Search button.
 -------------------------------------------------------------------------------
 ns.MAX_RECENT = 10
@@ -206,7 +206,7 @@ end
 
 function ns:AddRecent(itemKey)
     if not itemKey or not itemKey.itemID then return end
-    local list = MyAuctionAddonDB.recent
+    local list = TurboAuctionDB.recent
     -- Remove an older entry of the same item, so it isn't listed twice.
     for i = #list, 1, -1 do
         if SameKey(list[i], itemKey) then table.remove(list, i) end
@@ -221,7 +221,7 @@ function ns:AddRecent(itemKey)
 end
 
 function ns:RemoveRecent(itemKey)
-    local list = MyAuctionAddonDB.recent
+    local list = TurboAuctionDB.recent
     for i = #list, 1, -1 do
         if SameKey(list[i], itemKey) then table.remove(list, i) end
     end
@@ -229,28 +229,34 @@ end
 
 ns:On("ADDON_LOADED", function(loadedName)
     if loadedName ~= addonName then return end
-    MyAuctionAddonDB = MyAuctionAddonDB or {}
-    MyAuctionAddonDB.items = MyAuctionAddonDB.items or {}
-    MyAuctionAddonDB.log = MyAuctionAddonDB.log or {}
-    MyAuctionAddonDB.stats = FillStats(MyAuctionAddonDB.stats or {})
-    ns.Stats = MyAuctionAddonDB.stats
-    MyAuctionAddonDB.reduce = MyAuctionAddonDB.reduce or CopyTable(DEFAULT_REDUCE)
-    MyAuctionAddonDB.recent = MyAuctionAddonDB.recent or {}
-    MyAuctionAddonCharDB = MyAuctionAddonCharDB or {}
+    -- Settings from the old name (MyAuctionAddon): take them over once, then forget the old ones.
+    -- (They are only there if you copied the old saved-variables files, see README.)
+    if not TurboAuctionDB and MyAuctionAddonDB then TurboAuctionDB = MyAuctionAddonDB end
+    if not TurboAuctionCharDB and MyAuctionAddonCharDB then TurboAuctionCharDB = MyAuctionAddonCharDB end
+    MyAuctionAddonDB, MyAuctionAddonCharDB = nil, nil
+    TurboAuctionDB = TurboAuctionDB or {}
+    TurboAuctionDB.items = TurboAuctionDB.items or {}
+    TurboAuctionDB.log = TurboAuctionDB.log or {}
+    TurboAuctionDB.stats = FillStats(TurboAuctionDB.stats or {})
+    ns.Stats = TurboAuctionDB.stats
+    TurboAuctionDB.reduce = TurboAuctionDB.reduce or CopyTable(DEFAULT_REDUCE)
+    TurboAuctionDB.recent = TurboAuctionDB.recent or {}
+    TurboAuctionCharDB = TurboAuctionCharDB or {}
 end)
 
 -------------------------------------------------------------------------------
--- Slash command: /maa
+-- Slash command: /ta
 -------------------------------------------------------------------------------
-SLASH_MYAUCTIONADDON1 = "/maa"
-SlashCmdList.MYAUCTIONADDON = function(msg)
+SLASH_TURBOAUCTION1 = "/ta"
+SLASH_TURBOAUCTION2 = "/turbo"
+SlashCmdList.TURBOAUCTION = function(msg)
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
 
     if msg == "api" then
         -- Step 0 of the plan: tells us what this game client supports.
         local version, build, _, interface = GetBuildInfo()
         ns.Print(("Game version %s (build %s), Interface number: |cffffff00%s|r"):format(version, build, interface))
-        ns.Print("Put that number on the '## Interface:' line of MyAuctionAddon.toc")
+        ns.Print("Put that number on the '## Interface:' line of TurboAuction.toc")
         ns.Print("C_AuctionHouse (modern AH API): " .. (C_AuctionHouse and "|cff00ff00yes|r" or "|cffff0000NO|r"))
         ns.Print("AuctionHouseFrame (modern AH window, open the AH first): "
             .. (AuctionHouseFrame and "|cff00ff00yes|r" or "|cffff0000no / not loaded yet|r"))
@@ -263,7 +269,7 @@ SlashCmdList.MYAUCTIONADDON = function(msg)
         end
     elseif msg == "log" then
         -- Prints the saved purchase log to chat.
-        local log = MyAuctionAddonDB.log
+        local log = TurboAuctionDB.log
         if #log == 0 then
             ns.Print("The purchase log is empty.")
         end
@@ -281,18 +287,18 @@ SlashCmdList.MYAUCTIONADDON = function(msg)
             ns.Print(("Last error (%s): %s"):format(date("%H:%M:%S", s.lastErrorTime), s.lastError))
         end
     elseif msg == "fast" then
-        MyAuctionAddonDB.fastMode = (MyAuctionAddonDB.fastMode == false)
-        ns.Print("Fast mode " .. (MyAuctionAddonDB.fastMode and "on: price check and re-search happen by themselves"
+        TurboAuctionDB.fastMode = (TurboAuctionDB.fastMode == false)
+        ns.Print("Fast mode " .. (TurboAuctionDB.fastMode and "on: price check and re-search happen by themselves"
             or "off: click Buy to check the price"))
     elseif msg == "debug" then
-        MyAuctionAddonDB.debug = not MyAuctionAddonDB.debug
-        ns.Print("Debug messages " .. (MyAuctionAddonDB.debug and "on" or "off"))
+        TurboAuctionDB.debug = not TurboAuctionDB.debug
+        ns.Print("Debug messages " .. (TurboAuctionDB.debug and "on" or "off"))
     else
         ns.Print("Open the Auction House and click the 'Quick Buy' tab.")
-        ns.Print("/maa api   - show interface number and AH API support")
-        ns.Print("/maa log   - print the last purchases to chat")
-        ns.Print("/maa stats - print how your buy attempts ended")
-        ns.Print("/maa fast  - toggle fast mode (automatic price check and re-search)")
-        ns.Print("/maa debug - toggle debug messages")
+        ns.Print("/ta api   - show interface number and AH API support")
+        ns.Print("/ta log   - print the last purchases to chat")
+        ns.Print("/ta stats - print how your buy attempts ended")
+        ns.Print("/ta fast  - toggle fast mode (automatic price check and re-search)")
+        ns.Print("/ta debug - toggle debug messages")
     end
 end

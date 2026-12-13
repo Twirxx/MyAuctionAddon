@@ -1,4 +1,4 @@
-# MyAuctionAddon
+# TurboAuction
 
 Quick-buy addon for the World of Warcraft: Forever Auction House. Pick one item, set your limits, press **Search**. If auctions are within your limits, the same button turns into **Buy** and then **Confirm**, so you never have to move the mouse.
 You click every purchase yourself; the addon never buys anything on its own.
@@ -7,12 +7,18 @@ You click every purchase yourself; the addon never buys anything on its own.
 1. Find your game folder, e.g. `C:\Program Files (x86)\World of Warcraft\_forever_\` (the exact `_xxx_` name may differ).
 2. Open **Command Prompt** (not PowerShell) and link the addon folder into the game:
    ```
-   mklink /J "C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\MyAuctionAddon" "C:\Users\Schne\RiderProjects\MyAuctionAddon\MyAuctionAddon"
+   mklink /J "C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\TurboAuction" "C:\Users\Schne\RiderProjects\TurboAuction\TurboAuction"
    ```
    Every file you save in the project is now also seen by the game. Type `/reload` in game to load your changes.
-3. At character select, open **AddOns**, enable MyAuctionAddon, and tick **Load out of date AddOns** (just for the first run).
-4. In game, type `/maa api`. Copy the "Interface number" it prints onto the `## Interface:` line of `MyAuctionAddon.toc`.
+3. At character select, open **AddOns**, enable TurboAuction, and tick **Load out of date AddOns** (just for the first run).
+4. In game, type `/ta api`. Copy the "Interface number" it prints onto the `## Interface:` line of `TurboAuction.toc`.
    If it says C_AuctionHouse = NO, this client uses the old AH system, and the search and buy code has to be adapted.
+
+### Coming from the old name (MyAuctionAddon)
+To keep your limits, log, counter and recent list: with the game closed, go to
+`WTF\Account\<account>\SavedVariables\` and copy `MyAuctionAddon.lua` to `TurboAuction.lua`.
+For the selected item, do the same in each `WTF\Account\<account>\<realm>\<character>\SavedVariables\`.
+Then delete the old `Interface\AddOns\MyAuctionAddon` folder. The addon takes the old settings over on the next login.
 
 Recommended: install **BugGrabber + BugSack**, which show Lua errors in a readable window.
 
@@ -31,8 +37,8 @@ For stackable goods the addon asks the server for the exact price before showing
 ## Files
 | File | What it does |
 |---|---|
-| `MyAuctionAddon.toc` | Tells WoW the addon's name and which files to load |
-| `Core.lua` | Events, saved settings, money formatting, `/maa` command |
+| `TurboAuction.toc` | Tells WoW the addon's name and which files to load |
+| `Core.lua` | Events, saved settings, money formatting, `/ta` command |
 | `Logic.lua` | Pure math: which auctions fit your limits |
 | `Search.lua` | Sends AH searches, reads the results |
 | `Purchase.lua` | The Search → Buy → Confirm steps of the big button |

@@ -1,0 +1,18 @@
+## Interface: 16001
+## Title: TurboAuction
+## Notes: Quick-buy one item at the Auction House within your price limits. You click every purchase yourself.
+## Author: You
+## Version: 1.0
+## SavedVariables: TurboAuctionDB, MyAuctionAddonDB
+## SavedVariablesPerCharacter: TurboAuctionCharDB, MyAuctionAddonCharDB
+
+# MyAuctionAddonDB / MyAuctionAddonCharDB: only to take over settings from the old addon name.
+
+# Interface 16001 = WoW: Forever 1.60.1 (checked in game with /ta api).
+
+# Files load top to bottom, so helpers come first.
+Core.lua
+Logic.lua
+Search.lua
+Purchase.lua
+UI.lua
