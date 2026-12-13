@@ -326,6 +326,12 @@ end
 function Flow:Click()
     if self.state == "idle" then
         self.retries = 0
+        -- Remember it for the "recently searched" list (only your own presses, not retries).
+        local itemKey = SelectedItemKey()
+        if itemKey then
+            ns:AddRecent(itemKey)
+            if ns.UI and ns.UI.OnRecentChanged then ns.UI:OnRecentChanged() end
+        end
         self:StartSearch()
     elseif self.state == "ready" then
         self:ClickBuy()

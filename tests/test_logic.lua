@@ -291,6 +291,23 @@ check("paid unknown -> nil", ns.AveragePrice({ quantity = 5, acceptedCost = 10 }
 check("old log entries (totalCost) still work", ns.AveragePrice({ quantity = 4, totalCost = 4 * g }, "acceptedCost"), 1 * g)
 check("average rounds to nearest copper", ns.AveragePrice({ quantity = 3, acceptedCost = 10 }, "acceptedCost"), 3)
 
+-- Recently searched list ------------------------------------------------------
+MyAuctionAddonDB.recent = {}
+local function key(id, level) return { itemID = id, itemLevel = level or 0, itemSuffix = 0, battlePetSpeciesID = 0 } end
+ns:AddRecent(key(1)); ns:AddRecent(key(2)); ns:AddRecent(key(3))
+check("recent newest first", MyAuctionAddonDB.recent[1].itemID, 3)
+ns:AddRecent(key(1))
+check("recent duplicate moves to front", MyAuctionAddonDB.recent[1].itemID, 1)
+check("recent no duplicate kept", #MyAuctionAddonDB.recent, 3)
+ns:AddRecent(key(1, 200))
+check("recent other item level = other entry", #MyAuctionAddonDB.recent, 4)
+for id = 10, 30 do ns:AddRecent(key(id)) end
+check("recent capped at 10", #MyAuctionAddonDB.recent, 10)
+check("recent cap keeps newest", MyAuctionAddonDB.recent[1].itemID, 30)
+check("recent cap drops oldest", MyAuctionAddonDB.recent[10].itemID, 21)
+ns:RemoveRecent(key(30))
+check("recent remove", MyAuctionAddonDB.recent[1].itemID, 29)
+
 -- Result ----------------------------------------------------------------------
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

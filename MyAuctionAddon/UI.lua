@@ -72,6 +72,11 @@ function UI:SelectItem(sel)
     ns.Flow:Reset("Item selected. Set your limits, then press Search.")
     self:ShowSelectedItem()
     self:LoadLimits()
+    -- Item found: put the recently searched list back instead of the Find results.
+    if self.panel.browseMode ~= "recent" then
+        self.panel.nameBox:SetText("")
+        self:ShowRecent()
+    end
 end
 
 function UI:SelectItemFromLink(link)
@@ -175,8 +180,27 @@ end
 -------------------------------------------------------------------------------
 -- New search results: show them from the top.
 function UI:SetBrowseResults(results)
+    self.panel.browseMode = "find"
     self.panel.browseOffset = 0
     self:ShowBrowseResults(results)
+end
+
+-- Shows the recently searched items in the same list (they look like Find results).
+function UI:ShowRecent()
+    local p = self.panel
+    if not p then return end
+    local results = {}
+    for _, key in ipairs(MyAuctionAddonDB.recent or {}) do
+        table.insert(results, { itemKey = key })
+    end
+    p.browseMode = "recent"
+    p.browseOffset = 0
+    self:ShowBrowseResults(results)
+end
+
+-- Called after an item was added to the list: refresh it if it's what's on screen.
+function UI:OnRecentChanged()
+    if self.panel and self.panel.browseMode == "recent" then self:ShowRecent() end
 end
 
 -- Scroll the list by `delta` rows (mouse wheel: +1 = up, -1 = down).
@@ -215,7 +239,10 @@ function UI:ShowBrowseResults(results)
             row:Hide()
         end
     end
-    if #results == 0 then
+    if p.browseMode == "recent" then
+        p.browseHint:SetText(#results == 0 and "No recent searches yet."
+            or "Recently searched (click to select):")
+    elseif #results == 0 then
         p.browseHint:SetText("Nothing found.")
     elseif #results > NUM_BROWSE_ROWS then
         p.browseHint:SetText(("%d found (%d-%d). Scroll for more:"):format(#results, offset + 1,
@@ -412,8 +439,11 @@ function UI:CreatePanel()
 
     local function DoFind()
         local text = nameBox:GetText()
-        if text == "" then return end
         nameBox:ClearFocus()
+        if text == "" then
+            UI:ShowRecent() -- empty box: bring the recently searched list back
+            return
+        end
         p.browseHint:SetText("Searching...")
         ns.Search:ByName(text, function(results) UI:SetBrowseResults(results) end)
     end
@@ -438,11 +468,31 @@ function UI:CreatePanel()
         row.text:SetWidth(230)
         row.text:SetWordWrap(false)
         row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-        row:SetScript("OnClick", function(r)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row:SetScript("OnClick", function(r, button)
             local k = r.itemKey
+            if button == "RightButton" then
+                -- Right-click in the recent list: remove that item from it.
+                if p.browseMode == "recent" then
+                    ns:RemoveRecent(k)
+                    GameTooltip:Hide()
+                    local offset = p.browseOffset
+                    UI:ShowRecent()
+                    UI:ScrollBrowse(-offset) -- stay roughly where you were
+                end
+                return
+            end
             UI:SelectItem({ itemID = k.itemID, itemLevel = k.itemLevel, itemSuffix = k.itemSuffix,
                             battlePetSpeciesID = k.battlePetSpeciesID })
         end)
+        row:SetScript("OnEnter", function(r)
+            if p.browseMode ~= "recent" then return end
+            GameTooltip:SetOwner(r, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Click: select this item")
+            GameTooltip:AddLine("Right-click: remove from the list", 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave", function() GameTooltip:Hide() end)
         row:Hide()
         p.browseRows[i] = row
     end
@@ -1046,13 +1096,17 @@ end
 -- Setup: Blizzard's AH window is only loaded when you first open the AH.
 -------------------------------------------------------------------------------
 local function TrySetup()
-    if UI.panel then return end
+    if UI.panel then
+        UI:ShowRecent() -- every time the AH opens: start with the recently searched items
+        return
+    end
     if not AuctionHouseFrame or not C_AuctionHouse then
         ns.Print("|cffff3333This client doesn't have the modern Auction House window.|r Type /maa api and tell me the output.")
         return
     end
     UI:CreatePanel()
     UI:CreateTab()
+    UI:ShowRecent()
     ns.Debug("Quick Buy tab created")
 end
 

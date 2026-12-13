@@ -192,6 +192,41 @@ end
 -------------------------------------------------------------------------------
 local DEFAULT_REDUCE = { enabled = false, threshold = 10, percent = 50 }
 
+-------------------------------------------------------------------------------
+-- Recently searched items (MyAuctionAddonDB.recent), newest first. Shown in the item
+-- chooser when the AH opens. An item is added when you press the big Search button.
+-------------------------------------------------------------------------------
+ns.MAX_RECENT = 10
+
+local function SameKey(a, b)
+    return a.itemID == b.itemID and (a.itemLevel or 0) == (b.itemLevel or 0)
+        and (a.itemSuffix or 0) == (b.itemSuffix or 0)
+        and (a.battlePetSpeciesID or 0) == (b.battlePetSpeciesID or 0)
+end
+
+function ns:AddRecent(itemKey)
+    if not itemKey or not itemKey.itemID then return end
+    local list = MyAuctionAddonDB.recent
+    -- Remove an older entry of the same item, so it isn't listed twice.
+    for i = #list, 1, -1 do
+        if SameKey(list[i], itemKey) then table.remove(list, i) end
+    end
+    table.insert(list, 1, {
+        itemID = itemKey.itemID,
+        itemLevel = itemKey.itemLevel or 0,
+        itemSuffix = itemKey.itemSuffix or 0,
+        battlePetSpeciesID = itemKey.battlePetSpeciesID or 0,
+    })
+    while #list > ns.MAX_RECENT do table.remove(list) end
+end
+
+function ns:RemoveRecent(itemKey)
+    local list = MyAuctionAddonDB.recent
+    for i = #list, 1, -1 do
+        if SameKey(list[i], itemKey) then table.remove(list, i) end
+    end
+end
+
 ns:On("ADDON_LOADED", function(loadedName)
     if loadedName ~= addonName then return end
     MyAuctionAddonDB = MyAuctionAddonDB or {}
@@ -200,6 +235,7 @@ ns:On("ADDON_LOADED", function(loadedName)
     MyAuctionAddonDB.stats = FillStats(MyAuctionAddonDB.stats or {})
     ns.Stats = MyAuctionAddonDB.stats
     MyAuctionAddonDB.reduce = MyAuctionAddonDB.reduce or CopyTable(DEFAULT_REDUCE)
+    MyAuctionAddonDB.recent = MyAuctionAddonDB.recent or {}
     MyAuctionAddonCharDB = MyAuctionAddonCharDB or {}
 end)
 
