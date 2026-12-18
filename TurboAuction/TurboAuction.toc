@@ -2,7 +2,7 @@
 ## Title: TurboAuction
 ## Notes: Quick-buy one item at the Auction House within your price limits. You click every purchase yourself.
 ## Author: You
-## Version: 1.0
+## Version: 1.1
 ## SavedVariables: TurboAuctionDB, MyAuctionAddonDB
 ## SavedVariablesPerCharacter: TurboAuctionCharDB, MyAuctionAddonCharDB
 
