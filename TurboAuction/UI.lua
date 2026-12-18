@@ -48,6 +48,64 @@ local function Label(parent, text, font)
     return fs
 end
 
+-- Puts a tiling texture on `tex`; if the file doesn't exist in this client, a plain colour
+-- (grey level `fallback`, transparency `alpha`) is used instead.
+local function TiledTexture(tex, file, fallback, alpha)
+    if tex:SetTexture(file, "REPEAT", "REPEAT") then
+        if tex.SetHorizTile then tex:SetHorizTile(true); tex:SetVertTile(true) end
+        tex:SetAlpha(alpha)
+    else
+        tex:SetColorTexture(fallback, fallback, fallback, alpha)
+    end
+end
+
+-- A framed box drawn on the panel itself (textures, not a separate frame, so the panel's
+-- texts stay on top of it): darker stone inside, a grey line with a dark line inside it, and
+-- a darker header strip at the top for the column title.
+-- x/top: top-left corner from the panel's top-left (or, if fromRight, x from the right edge).
+-- rightPoint/right: the right edge, from the panel's TOPLEFT or TOPRIGHT. bottom: up from the bottom.
+local function Box(p, x, top, rightPoint, right, bottom, fromRight)
+    local function Place(tex)
+        tex:SetPoint("TOPLEFT", p, fromRight and "TOPRIGHT" or "TOPLEFT", x, top)
+        tex:SetPoint("BOTTOMRIGHT", p, rightPoint == "TOPRIGHT" and "BOTTOMRIGHT" or "BOTTOMLEFT", right, bottom)
+    end
+    local fill = p:CreateTexture(nil, "BACKGROUND", nil, 1)
+    Place(fill)
+    TiledTexture(fill, "Interface\\FrameGeneral\\UI-Background-Marble", 0.12, 1)
+    fill:SetVertexColor(0.55, 0.55, 0.55)
+
+    local frame = CreateFrame("Frame", nil, p) -- invisible; only used to anchor the lines
+    Place(frame)
+    local function Line(r, g, b, a, inset, side)
+        local t = p:CreateTexture(nil, "BORDER", nil, inset)
+        t:SetColorTexture(r, g, b, a)
+        if side == "TOP" or side == "BOTTOM" then
+            t:SetPoint(side .. "LEFT", frame, side .. "LEFT", inset, side == "TOP" and -inset or inset)
+            t:SetPoint(side .. "RIGHT", frame, side .. "RIGHT", -inset, side == "TOP" and -inset or inset)
+            t:SetHeight(1)
+        else
+            t:SetPoint("TOP" .. side, frame, "TOP" .. side, side == "LEFT" and inset or -inset, -inset)
+            t:SetPoint("BOTTOM" .. side, frame, "BOTTOM" .. side, side == "LEFT" and inset or -inset, inset)
+            t:SetWidth(1)
+        end
+    end
+    for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
+        Line(0.45, 0.43, 0.40, 1, 0, side) -- outer grey line
+        Line(0, 0, 0, 0.9, 1, side)        -- inner dark line
+    end
+
+    local header = p:CreateTexture(nil, "BACKGROUND", nil, 2)
+    header:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -2)
+    header:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -2)
+    header:SetHeight(24)
+    header:SetColorTexture(0, 0, 0, 0.45)
+    local headerLine = p:CreateTexture(nil, "BORDER", nil, 2)
+    headerLine:SetPoint("TOPLEFT", header, "BOTTOMLEFT")
+    headerLine:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT")
+    headerLine:SetHeight(1)
+    headerLine:SetColorTexture(0.45, 0.43, 0.40, 0.6)
+end
+
 local function EditBox(parent, width)
     local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
     box:SetSize(width, 20)
@@ -391,12 +449,20 @@ function UI:CreatePanel()
     p:EnableMouse(true) -- so clicks don't fall through to Blizzard's frames underneath
     p:Hide()
 
-    local bg = p:CreateTexture(nil, "BACKGROUND")
+    -- Background: fully opaque (nothing from other tabs shows through), with the same dark
+    -- stone texture as Blizzard's and Auctionator's windows on top.
+    local base = p:CreateTexture(nil, "BACKGROUND", nil, -8)
+    base:SetAllPoints()
+    base:SetColorTexture(0, 0, 0, 1)
+    local bg = p:CreateTexture(nil, "BACKGROUND", nil, -7)
     bg:SetAllPoints()
-    bg:SetColorTexture(0.06, 0.06, 0.07, 0.98)
+    TiledTexture(bg, "Interface\\FrameGeneral\\UI-Background-Rock", 0.09, 1)
 
-    local title = Label(p, "Quick Buy", "GameFontNormalLarge")
-    title:SetPoint("TOP", 0, -8)
+    -- Framed boxes around the three columns, like Auctionator's lists.
+    -- (The title "Quick Buy" goes in the window's title bar, see UI:ShowPanel.)
+    Box(p, 8, -32, "TOPLEFT", 290, BIG_BUTTON_BOTTOM + 24)   -- 1. item + settings (counter below it)
+    Box(p, 294, -32, "TOPRIGHT", -215, LOG_BOTTOM - 8)       -- 2. limits + log
+    Box(p, -211, -32, "TOPRIGHT", -8, LOG_BOTTOM - 8, true)  -- 3. auctions
 
     ---------------------------------------------------------------- column 1: item
     local col1 = Label(p, "1. Choose item")
@@ -670,7 +736,7 @@ function UI:CreatePanel()
     local reset = Button(p, "Reset", 50, 18)
     reset:SetNormalFontObject("GameFontNormalSmall")
     reset:SetHighlightFontObject("GameFontHighlightSmall")
-    reset:SetPoint("LEFT", stats, "RIGHT", 6, 0)
+    reset:SetPoint("LEFT", stats.text, "RIGHT", 8, 0) -- right after the text, however long it is
     reset:SetScript("OnClick", function() ns:ResetStats() end)
     self:ShowStats()
 
@@ -727,6 +793,26 @@ function UI:ShowPanel()
     self:ShowLog()
     self:Refresh()
     self:Diagnose("after opening")
+    self:SetWindowTitle(true)
+end
+
+-- The AH window's title bar shows the open tab's name (Auctionator writes e.g. "Auctionator -
+-- Shopping" there). Show "Quick Buy" while our tab is open and put the old title back after.
+local OUR_TITLE = "Quick Buy"
+function UI:SetWindowTitle(ours)
+    local ah = AuctionHouseFrame
+    if not (ah.SetTitle and ah.GetTitleText) then return end
+    pcall(function()
+        local current = ah:GetTitleText():GetText()
+        if ours then
+            if current ~= OUR_TITLE then self.oldTitle = current end
+            ah:SetTitle(OUR_TITLE)
+        elseif current == OUR_TITLE then
+            -- Only if nobody changed it in the meantime (Auctionator sets its own title when
+            -- you click one of its tabs; that one must stay).
+            ah:SetTitle(self.oldTitle or "")
+        end
+    end)
 end
 
 -------------------------------------------------------------------------------
@@ -997,6 +1083,7 @@ end
 function UI:HidePanel()
     self.panel:Hide()
     PanelTemplates_DeselectTab(self.tab)
+    self:SetWindowTitle(false)
 end
 
 -- Makes every other tab of the AH window hide our panel when clicked: Blizzard's tabs AND
