@@ -715,7 +715,6 @@ local function FindTabTemplate()
 end
 
 function UI:ShowPanel()
-    for _, tab in ipairs(BlizzardTabs()) do PanelTemplates_DeselectTab(tab) end
     PanelTemplates_SelectTab(self.tab)
     local p = self.panel
     -- One drawing layer ("strata") above the AH window, so none of Blizzard's AH parts can
@@ -724,6 +723,7 @@ function UI:ShowPanel()
     p:Show()
     p:Raise()
     self:HookOtherTabs() -- catch tabs other addons added since last time
+    self:DeselectOtherTabs()
     self:ShowLog()
     self:Refresh()
     self:Diagnose("after opening")
@@ -1061,6 +1061,15 @@ function UI:HookOtherTabs()
         if ok and isTab then HookTab(frame) end
         frame = EnumerateFrames(frame)
     end
+end
+
+-- Shows every other tab of the AH window as not selected. Important for addon tabs like
+-- Auctionator's: a selected tab is also DISABLED (that's how WoW's tab templates work), and
+-- Auctionator only re-enables it when you click another Auctionator or Blizzard tab. Without
+-- this, the Auctionator tab you were on before Quick Buy couldn't be clicked to go back.
+function UI:DeselectOtherTabs()
+    for _, tab in ipairs(BlizzardTabs()) do PanelTemplates_DeselectTab(tab) end
+    for tab in pairs(hookedTabs) do PanelTemplates_DeselectTab(tab) end
 end
 
 function UI:CreateTab()
