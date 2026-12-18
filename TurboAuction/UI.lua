@@ -945,6 +945,9 @@ function UI:CreateHotkeySetting(below)
         UI:ApplyHotkey()
         UI:ShowHotkey()
     end)
+    -- Setting an OnKeyDown script switches keyboard input ON for the button, and then it eats
+    -- every key press while the panel is shown, including the hotkey. Only listen after a click.
+    b:EnableKeyboard(false)
 
     b:SetScript("OnEnter", function(btn)
         GameTooltip:SetOwner(btn, "ANCHOR_TOPLEFT")
