@@ -1070,9 +1070,16 @@ end
 -- Auctionator's: a selected tab is also DISABLED (that's how WoW's tab templates work), and
 -- Auctionator only re-enables it when you click another Auctionator or Blizzard tab. Without
 -- this, the Auctionator tab you were on before Quick Buy couldn't be clicked to go back.
+-- Only real tab buttons (they have the tab's "Left" border texture): hookedTabs also holds
+-- other buttons with "Tab" in their name, e.g. Auctionator's
+-- "AuctionatorShoppingTabItemFrameCloseButton", which Blizzard's deselect function can't handle.
+local function Deselect(tab)
+    if tab.Left then pcall(PanelTemplates_DeselectTab, tab) end
+end
+
 function UI:DeselectOtherTabs()
-    for _, tab in ipairs(BlizzardTabs()) do PanelTemplates_DeselectTab(tab) end
-    for tab in pairs(hookedTabs) do PanelTemplates_DeselectTab(tab) end
+    for _, tab in ipairs(BlizzardTabs()) do Deselect(tab) end
+    for tab in pairs(hookedTabs) do Deselect(tab) end
 end
 
 function UI:CreateTab()
